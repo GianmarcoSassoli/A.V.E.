@@ -1,0 +1,38 @@
+FICTIONAL EXAMPLE - no real patient data
+
+St. Mary's Hospital, Department of Neurology
+22 Harbour Road, Bristol BS1 4QA · Tel. +44 117 496 0123
+
+Clinic letter
+
+Patient name: Emily Carter
+Date of birth: 03/09/1991
+MRN: 88301274   NHS Number: 943 476 5919
+Address: 14 Elm Grove, Bristol BS6 7JD
+
+Dear Dr Alan Hughes,
+
+I saw Ms Carter, a 34-year-old woman, in clinic on March 12, 2025.
+
+Presenting complaint: Two months of intermittent double vision and drooping of the left eyelid, worse in the evening.
+
+History: She first noticed double vision in January 2025 while driving home from work. It is worse after reading or screen work and improves after rest. Over the past three weeks she has had difficulty climbing stairs and holding her arms up to dry her hair. She occasionally has trouble swallowing dry food at the end of meals. No pain, no numbness, no headache.
+
+Past medical history: Hypothyroidism diagnosed in 2018.
+
+Medications: Levothyroxine 75 micrograms once daily, taken regularly.
+
+Allergies: None known.
+
+Family history: Her mother has rheumatoid arthritis.
+
+Social history: She works as an air traffic controller at Bristol Airport. Lives with her partner. Non-smoker, drinks about 4 units of alcohol per week.
+
+Examination: Fatigable ptosis on the left after sustained upgaze. Proximal weakness 4/5 after repetition. Ice pack test positive.
+
+Impression: Probable generalised myasthenia gravis. Acetylcholine receptor antibodies and CT thorax requested.
+
+Follow-up on 02/05/2025.
+
+Yours sincerely,
+Dr. Rebecca Shaw, Consultant Neurologist

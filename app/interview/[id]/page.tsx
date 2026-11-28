@@ -1,13 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import InterviewRoom from "@/components/InterviewRoom";
-import { SCENARIOS, getScenario } from "@/lib/scenarios";
+import { getScenario } from "@/lib/scenarios";
+
+// Uploaded cases appear at runtime, so this page is rendered per request.
+export const dynamic = "force-dynamic";
 
 type Props = { params: Promise<{ id: string }> };
-
-export function generateStaticParams() {
-  return SCENARIOS.map((scenario) => ({ id: scenario.id }));
-}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const scenario = getScenario((await params).id);

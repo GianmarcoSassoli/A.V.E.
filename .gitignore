@@ -18,3 +18,12 @@ node_modules/
 out/
 *.tsbuildinfo
 next-env.d.ts
+
+# Local pipeline data (anonymized cases, reports), usage logs, API cache
+data/
+logs/
+.cache/
+
+# Python environment for the local anonymizer
+.venv/
+__pycache__/

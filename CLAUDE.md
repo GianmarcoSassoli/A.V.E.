@@ -33,4 +33,7 @@ Read these before planning or building anything:
 - Install: `npm install`. Run: `npm run dev` (http://localhost:3000). Check: `npm run build`.
 - Tests: none yet; the disclosure/consistency test set (MVP 9) still has to be built.
 - Routes: `/` lists the patients (`app/page.tsx`); `/interview/[id]` is the interview (`components/InterviewRoom.tsx`). The patient list comes from `lib/scenarios.ts` (server-only, reads `cases/cases.json`); never import it into a client component, or the case facts end up in the browser bundle. Client code imports labels from `lib/difficulty.ts` instead.
+- Every OpenAI call goes through `lib/openai/client.ts` (budget guard, cache, retries, usage log, mock mode). Never import the `openai` SDK anywhere else. The client only accepts `AnonymizedText` (minted only by `lib/pipeline/local-anonymizer.ts`) and `systemPrompt` constants.
+- Record → case pipeline: `lib/pipeline/run.ts`. Steps 1–2 run locally in `anonymizer/local_pipeline.py` (Presidio, `.venv` from `npm run setup:anonymizer`). Uploaded cases live in git-ignored `data/cases/`; only `status: "approved"` cases are playable.
+- Test the pipeline with `OPENAI_MOCK=1` first; `npm run usage` shows what real calls cost.
 - `app/api/talk/*` and `lib/did.ts` are the old rendered-MP4 path, unused by the page.
