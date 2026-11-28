@@ -80,22 +80,32 @@ class WebSpeechEngine implements SttEngine {
     recognition.continuous = true;
     recognition.interimResults = true;
 
+    // In continuous mode event.results holds every result since start(), so the
+    // transcript is rebuilt from scratch on each event instead of appended to.
     recognition.onresult = (event) => {
+      let final = "";
       let interim = "";
       for (let i = 0; i < event.results.length; i++) {
         const result = event.results[i];
         const transcript = result[0]?.transcript ?? "";
         if (result.isFinal) {
-          this.finalText += transcript;
+          final += transcript;
         } else {
           interim += transcript;
         }
       }
-      handlers.onPartial?.((this.finalText + interim).trim());
+      this.finalText = final;
+      handlers.onPartial?.((final + interim).trim());
     };
 
     recognition.onerror = (event) => {
-      handlers.onError?.(`Speech recognition error: ${event.error}`);
+      // "no-speech" and "aborted" just mean nothing was said; onend handles it.
+      if (event.error === "no-speech" || event.error === "aborted") return;
+      const message =
+        event.error === "not-allowed" || event.error === "service-not-allowed"
+          ? "Microphone access was blocked. Allow the microphone for this site, or type your question."
+          : `Speech recognition error: ${event.error}`;
+      handlers.onError?.(message);
     };
 
     recognition.onend = () => {

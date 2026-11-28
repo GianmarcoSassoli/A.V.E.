@@ -161,6 +161,16 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         if (cancelled || managerRef.current) return;
         managerRef.current = manager;
         setPoster(manager.agent.thumbnail || "");
+        // The thumbnail is a small cut-out without background, so it looks blurry when
+        // scaled to the panel. Loop the idle video instead: full size, real background.
+        const video = videoRef.current;
+        const idle = manager.agent.idle_video;
+        if (video && idle && !video.srcObject) {
+          video.src = idle;
+          video.loop = true;
+          video.muted = true;
+          void video.play().catch(() => undefined);
+        }
       })
       .catch((caught) => {
         if (!cancelled) {
