@@ -91,6 +91,15 @@ class AvatarStore:
             self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             self.path.chmod(0o600)
 
+    def remove(self, scenario_id: str) -> dict[str, Any] | None:
+        """Forget a case's avatar; returns what was stored, or None."""
+        with self._lock:
+            data = self._read()
+            avatar = data.pop(scenario_id, None)
+            if avatar is not None:
+                self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+            return avatar
+
     def public(self, scenario_id: str) -> dict[str, str] | None:
         """What the browser may see: the agent id and its domain-restricted client key."""
         avatar = self.get(scenario_id)

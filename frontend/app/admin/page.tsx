@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
+import { DeleteCaseButton } from "@/components/DeleteCaseButton";
 import { DifficultyFilter, countByLevel, filterHref, parseLevel } from "@/components/DifficultyFilter";
 import { UploadRecordButton } from "@/components/UploadRecordButton";
 import { backendGet } from "@/lib/backend";
@@ -148,9 +149,12 @@ export default async function AdminPage({
                 <h2>{item.title}</h2>
                 <p>Created {new Date(item.createdAt).toLocaleString("en-GB")}</p>
               </div>
-              <Link className="button button-quiet" href={`/admin/cases/${item.id}`}>
-                {item.status === "approved" ? "Edit case" : "Review case"}
-              </Link>
+              <div className="admin-case-actions">
+                <Link className="button button-quiet" href={`/admin/cases/${item.id}`}>
+                  {item.status === "approved" ? "Edit case" : "Review case"}
+                </Link>
+                <DeleteCaseButton caseId={item.id} title={item.title} published={item.status === "approved"} />
+              </div>
             </article>
           ))}
         </section>

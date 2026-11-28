@@ -13,7 +13,7 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 from pydantic import ValidationError
 
-from .avatars import AvatarError, ensure_avatar
+from .avatars import AvatarError, delete_agent_quietly, ensure_avatar
 from .cases import CaseRepository
 from .conversation import ConversationError, PatientConversation, parse_history
 from .llm import BudgetExceededError, OpenAICallError
@@ -232,6 +232,19 @@ def save_uploaded_case(case_id: str):
     if approve:
         avatar_error = _create_avatar(case_id)
     return jsonify({"ok": True, "status": updated.status, "avatarError": avatar_error})
+
+
+@api.delete("/authoring/cases/<string:case_id>")
+def delete_uploaded_case(case_id: str):
+    """Delete an uploaded case (pending or published) with its stored files and
+    its D-ID agent. Built-in cases cannot be deleted."""
+    if not cases.uploads.delete(case_id):
+        return error_response("Case not found.", 404)
+    avatar = cases.avatars.remove(case_id)
+    if avatar and avatar.get("agent_id"):
+        # Best effort: the case is gone either way; a leftover agent only uses D-ID storage.
+        delete_agent_quietly(avatar["agent_id"])
+    return jsonify({"ok": True})
 
 
 def _create_avatar(scenario_id: str) -> str | None:
