@@ -38,8 +38,11 @@ DEMOGRAPHIC_FIELDS = {"age_band": "Age band", "sex": "Sex"}
 FACT_FIELDS = {
     "category": "Category",
     "source": "Source",
-    "fact": "Fact",
-    "surface_answer": "Vague answer",
+    "fact": "Clinical truth",
+    "surface_answer": "Hint answer",
+    "partial_answer": "Partial answer",
+    "full_answer": "Full spoken answer",
+    "sensitivity": "Sensitivity",
     "reveal_when": "Reveals fully when",
 }
 HIDDEN_FIELDS = {"diagnosis": "Diagnosis", "findings": "Findings"}
@@ -207,6 +210,13 @@ def _source(value: str, where: str, problems: list[str]) -> str:
     return source
 
 
+def _sensitivity(value: str, where: str, problems: list[str]) -> str:
+    sensitivity = _norm(value)
+    if sensitivity not in ("low", "medium", "high"):
+        problems.append(f"{where}: sensitivity must be low, medium or high, not \"{value}\"")
+    return sensitivity
+
+
 def markdown_to_case(markdown: str, existing: CaseContent) -> dict[str, Any]:
     """Parse the teacher's Markdown into a CaseContent-shaped dict.
     Raises MarkdownCaseError with every structural problem found."""
@@ -257,6 +267,8 @@ def markdown_to_case(markdown: str, existing: CaseContent) -> dict[str, Any]:
             values["category"] = _category(values["category"], where, problems)
         if "source" in values:
             values["source"] = _source(values["source"], where, problems)
+        if "sensitivity" in values:
+            values["sensitivity"] = _sensitivity(values["sensitivity"], where, problems)
         facts.append({"id": fact_id, **values})
 
     hidden_parts = _subsections(found["hidden"], HIDDEN_FIELDS, "Hidden from the patient", problems)

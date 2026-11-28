@@ -19,7 +19,7 @@ browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ─
    └──► D-ID agent of this case (face + voice)  └──► local Presidio anonymizer, backend/data/cases, D-ID API (creates agents)
 ```
 
-- **Student patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`). It shows the built-in case plus uploaded cases a teacher published.
+- **Student patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`). A fresh installation starts empty; teacher-published uploads appear here.
 - **Teacher admin** (`/admin`): upload PDF or text clinical records, see pending and published cases, and open a case for review. There is no authentication in the current demo.
 - **Interview** (`/interview/[id]`): every question goes to Flask (`POST /api/v1/respond`), where OpenAI answers as the patient from the case sheet. The case's own D-ID agent then speaks and animates that answer. Each case has its own face: the backend creates a D-ID agent when a teacher publishes a case. A case without one runs as text chat.
 - **Case review** (`/admin/cases/[id]`): the teacher edits the case as Markdown, picks a level (Easy/Medium/Hard), and publishes. Publishing creates the case's D-ID avatar when needed. The original `/review/[id]` route redirects here for compatibility.
@@ -76,9 +76,11 @@ teacher approves case
     → Flask creates the case's D-ID agent (face + voice) and a scoped client key
 
 student asks a question (typed, or by microphone via browser speech recognition)
-    → Flask POST /api/v1/respond: OpenAI answers as the patient from the case sheet
+    → Flask loads the interview's in-memory disclosure state
+    → one fast OpenAI call chooses hint/partial/full disclosure and writes a natural patient reply
+    → Flask records the disclosed fact levels and replaces blocked medical terminology locally
     → browser calls the D-ID agent's speak() with that reply
     → streamed D-ID avatar video and voice
 ```
 
-Complete case facts and D-ID account credentials stay server-side. The browser receives only a client key restricted to one agent and the configured frontend domains.
+Complete case facts and D-ID account credentials stay server-side. Uploaded, compiled patient cases are stored in `backend/data/cases/<case-id>.json`. Active interview disclosure state is held in backend memory for one hour and is addressed by an opaque session ID; it is intentionally lost when the single-process demo server restarts. The browser receives only a client key restricted to one agent and the configured frontend domains.

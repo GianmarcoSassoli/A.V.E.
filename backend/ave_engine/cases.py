@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +11,9 @@ from .pipeline.store import CaseStore
 
 DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.json"
 
-# The catalogue intentionally chooses one persona and difficulty for each card.
-# Full clinical facts remain in the backend case file.
-SCENARIO_SELECTION = (
+# Source-controlled seed patients exist only for tests and explicit development
+# runs. A fresh app starts empty and shows only teacher-published uploads.
+SEED_SCENARIO_SELECTION = (
     {"persona_id": "cough-01-anxious", "difficulty": "easy"},
 )
 
@@ -23,11 +24,14 @@ class CaseRepository:
         cases_file: Path = DEFAULT_CASES_FILE,
         uploads: CaseStore | None = None,
         avatars: AvatarStore | None = None,
+        include_seed_cases: bool | None = None,
     ):
         with cases_file.open(encoding="utf-8") as source:
             self._case_file: dict[str, Any] = json.load(source)
 
-        self._scenarios = self._build_scenarios()
+        if include_seed_cases is None:
+            include_seed_cases = os.environ.get("AVE_INCLUDE_SEED_CASES") == "1"
+        self._scenarios = self._build_scenarios() if include_seed_cases else []
         self.uploads = uploads or CaseStore()
         self.avatars = avatars or AvatarStore()
 
@@ -37,7 +41,8 @@ class CaseRepository:
 
     def list_scenarios(self) -> list[dict[str, Any]]:
         """Return only information a student may see before an interview:
-        the built-in selection plus uploaded cases a teacher approved.
+        teacher-approved uploads plus optional source-controlled seed cases used
+        by tests and explicit development runs.
         `avatar` is the case's D-ID agent id and browser-safe client key, or None."""
         scenarios = deepcopy(self._scenarios) + self._uploaded_scenarios()
         for scenario in scenarios:
@@ -115,7 +120,7 @@ class CaseRepository:
     def _build_scenarios(self) -> list[dict[str, Any]]:
         scenarios: list[dict[str, Any]] = []
 
-        for selection in SCENARIO_SELECTION:
+        for selection in SEED_SCENARIO_SELECTION:
             persona_id = selection["persona_id"]
             difficulty = selection["difficulty"]
 

@@ -18,11 +18,20 @@ Facts:
   medications (including adherence if stated), allergies, family_history, habits (smoking,
   alcohol, drugs, diet, exercise), social_history (living situation, work, support).
 - fact: the clinical truth, concise; medical terms allowed.
-- surface_answer: what the patient says when the question is vague or broad. First person, plain
-  spoken English, no medical terms, vaguer than the fact (e.g. fact "Exertional dyspnoea after one
-  flight of stairs" -> surface_answer "I get a bit puffed out sometimes.").
-- reveal_when: the specific kind of question that gets the full fact (e.g. "Asks how far they
-  can walk or climb stairs before getting breathless").
+- surface_answer: a genuine hint for a broad question. First person, plain spoken English, and
+  meaningfully vaguer than the fact. It must not contain quantities, durations, names or sensitive
+  details that belong in the complete answer.
+- partial_answer: a guarded but useful answer that reveals some of the fact without giving every
+  detail. First person and plain spoken English.
+- full_answer: the complete fact as the patient would naturally say it aloud. First person, plain
+  spoken English, no medical terminology. Preserve every important quantity and duration.
+- sensitivity: high for topics such as blood, substance use, sexual history, mental health,
+  adherence, serious fears and stigma; medium for personal clinical details; low for ordinary,
+  non-sensitive details.
+- reveal_when: the specific kind of direct or follow-up question that gets the full fact (e.g.
+  "Asks how far they can walk or climb stairs before getting breathless").
+- The three patient answers must be meaningfully different. Do not put the complete fact into
+  surface_answer.
 - Exam, lab and imaging results are not facts the patient knows: put them in
   hidden_from_patient.findings. The diagnosis goes in hidden_from_patient.diagnosis.
 

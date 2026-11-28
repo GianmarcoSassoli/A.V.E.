@@ -19,6 +19,7 @@ type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
 
 type RespondResult = {
   response?: string;
+  interview_session_id?: string;
   meta?: { llm_ms: number; server_ms: number; source: string };
   error?: { message: string };
 };
@@ -38,6 +39,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const streamRef = useRef<MediaStream | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
+  // The backend keeps only disclosure levels and emotion for this active interview.
+  const interviewSessionRef = useRef<string | null>(null);
   const turnStartRef = useRef<number | null>(null);
   // Set when the student ends the session: late replies and speech results are dropped.
   const endedRef = useRef(false);
@@ -263,13 +266,19 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       const response = await fetch(`${PUBLIC_BACKEND_URL}/api/v1/respond`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ scenario_id: scenario.id, message: cleanMessage, history }),
+        body: JSON.stringify({
+          scenario_id: scenario.id,
+          message: cleanMessage,
+          history,
+          interview_session_id: interviewSessionRef.current,
+        }),
       });
       const result = (await response.json().catch(() => ({}))) as RespondResult;
       if (endedRef.current) return;
       if (!response.ok || !result.response) {
         throw new Error(result.error?.message ?? `The patient could not respond (${response.status}).`);
       }
+      if (result.interview_session_id) interviewSessionRef.current = result.interview_session_id;
 
       setLatency({ llmMs: result.meta?.llm_ms ?? 0, replyMs: Math.round(performance.now() - started) });
       turnStartRef.current = avatar ? started : null;
@@ -349,6 +358,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   // of the interview right away, loading while the backend assesses the transcript.
   const endSession = useCallback(() => {
     endedRef.current = true;
+    interviewSessionRef.current = null;
     turnStartRef.current = null;
     const turns: FeedbackTurn[] = messagesRef.current.map(({ role, content }) => ({
       role: role === "user" ? "student" : "patient",
@@ -370,6 +380,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     feedbackAbortRef.current?.abort();
     feedbackAbortRef.current = null;
     endedRef.current = false;
+    interviewSessionRef.current = null;
     messagesRef.current = [];
     setMessages([]);
     setEnded(null);

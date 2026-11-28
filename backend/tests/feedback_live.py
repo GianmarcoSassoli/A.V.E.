@@ -19,7 +19,7 @@ from .feedback_fixtures import FIXTURES, fixture_turns, load_fixture
 def main() -> None:
     if load_openai_settings().mock:
         sys.exit("OPENAI_MOCK=1 is set: this check needs the real model.")
-    coach = FeedbackCoach(CaseRepository())
+    coach = FeedbackCoach(CaseRepository(include_seed_cases=True))
     results = []
     for path in sorted(FIXTURES.glob("*.json")):
         fixture = load_fixture(path.stem)
