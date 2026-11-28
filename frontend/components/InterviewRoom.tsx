@@ -14,9 +14,9 @@ import { fetchFeedback, type FeedbackState, type FeedbackTurn } from "@/lib/feed
 type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
 type ChatMessage = { id: string; role: "user" | "assistant"; content: string };
-/** Per-turn timing, kept visible during the demo (MVP 10). */
+/** Per-turn timing retained in the console for diagnostics. */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
-/** The emotion the backend gave the last reply; shown next to the latency while we tune it. */
+/** Emotion and intensity returned by the backend for voice delivery. */
 type Emotion = { label: string; intensity: number };
 
 type RespondResult = {
@@ -52,6 +52,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   // The backend keeps only disclosure levels and emotion for this active interview.
   const interviewSessionRef = useRef<string | null>(null);
   const turnStartRef = useRef<number | null>(null);
+  const latencyRef = useRef<TurnLatency | null>(null);
   // Set when the student ends the session: late replies and speech results are dropped.
   const endedRef = useRef(false);
   const feedbackAbortRef = useRef<AbortController | null>(null);
@@ -64,8 +65,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [liveVisible, setLiveVisible] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [latency, setLatency] = useState<TurnLatency | null>(null);
-  const [emotion, setEmotion] = useState<Emotion | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   /** Transcript of the ended session; while set, the feedback report replaces the interview. */
@@ -140,7 +139,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       if (started === null) return;
       turnStartRef.current = null;
       const speakingMs = Math.round(performance.now() - started);
-      setLatency((current) => (current ? { ...current, speakingMs } : current));
+      if (latencyRef.current) {
+        latencyRef.current = { ...latencyRef.current, speakingMs };
+        console.info("[turn timing]", latencyRef.current);
+      }
     };
     return did.createAgentManager(avatar.agentId, {
       auth: { type: "key", clientKey: avatar.clientKey },
@@ -316,8 +318,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       }
       if (result.interview_session_id) interviewSessionRef.current = result.interview_session_id;
 
-      setLatency({ llmMs: result.meta?.llm_ms ?? 0, replyMs: Math.round(performance.now() - started) });
-      setEmotion(result.emotion ?? null);
+      latencyRef.current = {
+        llmMs: result.meta?.llm_ms ?? 0,
+        replyMs: Math.round(performance.now() - started),
+      };
       turnStartRef.current = avatar ? started : null;
       pushMessage({ id: nextId(), role: "assistant", content: result.response });
       await speak(result.response, result.voice);
@@ -423,8 +427,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setMessages([]);
     setEnded(null);
     setFeedback({ status: "loading" });
-    setLatency(null);
-    setEmotion(null);
+    latencyRef.current = null;
     setTranscript("");
     setText("");
     setError(null);
@@ -438,16 +441,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     thinking: "Preparing response",
     talking: "Patient speaking",
   }[activity];
-
-  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
-  const latencyLabel = latency
-    ? [
-        `OpenAI ${seconds(latency.llmMs)}`,
-        `reply ${seconds(latency.replyMs)}`,
-        ...(latency.speakingMs !== undefined ? [`speaking after ${seconds(latency.speakingMs)}`] : []),
-        ...(emotion ? [`voice ${emotion.label} ${emotion.intensity.toFixed(1)}`] : []),
-      ].join(" · ")
-    : null;
 
   return (
     <main className="app-shell">
@@ -509,11 +502,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   {activityLabel}
                 </span>
               </div>
-              {latencyLabel && (
-                <p className="turn-latency" aria-live="polite">
-                  Last turn: {latencyLabel}
-                </p>
-              )}
 
               <div className="video-frame">
                 <video ref={videoRef} poster={poster || undefined} autoPlay muted loop playsInline />
