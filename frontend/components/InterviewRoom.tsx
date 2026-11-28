@@ -17,9 +17,6 @@ type Activity = "idle" | "listening" | "thinking" | "talking";
 
 const AGENT_ID = process.env.NEXT_PUBLIC_DID_AGENT_ID ?? "";
 const CLIENT_KEY = process.env.NEXT_PUBLIC_DID_CLIENT_KEY ?? "";
-const BACKEND_API_URL = (
-  process.env.NEXT_PUBLIC_BACKEND_API_URL ?? "http://127.0.0.1:5001"
-).replace(/\/$/, "");
 
 export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -209,38 +206,14 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setError(null);
 
     try {
-      const response = await fetch(`${BACKEND_API_URL}/api/v1/respond`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          scenario_id: scenario.id,
-          message: cleanMessage,
-        }),
-      });
-
-      const payload = (await response.json()) as {
-        response?: string;
-        error?: { message?: string };
-      };
-
-      if (!response.ok || !payload.response) {
-        throw new Error(payload.error?.message || "The patient engine could not respond.");
-      }
-
-      const patientResponse = payload.response;
-      const messageId = crypto.randomUUID();
-      setMessages((current) => [
-        ...current,
-        { id: `${messageId}-user`, role: "user", content: cleanMessage },
-        { id: `${messageId}-patient`, role: "assistant", content: patientResponse },
-      ]);
-
-      await manager.speak({ type: "text", input: patientResponse });
+      // D-ID's configured LLM and persona generate the response. The SDK also
+      // adds both sides of the turn to the conversation through onNewMessage.
+      await manager.chat(cleanMessage);
     } catch (caught) {
       setActivity("idle");
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
     }
-  }, [scenario.id]);
+  }, []);
 
   const startListening = useCallback(async () => {
     const manager = managerRef.current;
@@ -249,8 +222,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setError(null);
     setTranscript("");
 
-    // Transcribe in the browser, send the text to Flask, then make the avatar
-    // speak the exact patient response returned by our engine.
+    // Transcribe in the browser, then send the text to the live D-ID agent.
     const stt = getSttEngine("en-US", ({ text: finalText }) => {
       sttRef.current = null;
       void sendToAgent(finalText);

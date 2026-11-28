@@ -13,7 +13,7 @@ backend/    Flask REST API and patient engine
 docs/       Challenge and product documentation
 ```
 
-The frontend loads its single test case from Flask. Typed questions and browser speech transcripts go to the Flask patient engine, and the returned prepared answer is spoken by the configured D-ID avatar.
+The frontend currently uses one local case card and sends interview turns directly to the configured D-ID agent. The Flask backend and case data remain available for the future patient-engine integration, but interviews do not call Flask yet.
 
 ## Frontend
 
@@ -67,11 +67,10 @@ See [backend/README.md](backend/README.md) for the endpoint contract.
 
 ```text
 student text or browser speech recognition
-    → Flask patient engine
-    → prepared case response
-    → D-ID avatar speaks the exact response
+    → D-ID agent's configured LLM and persona
+    → streamed D-ID avatar response
 ```
 
-This first integration uses one cough case, one persona, and the existing D-ID agent. It has no LLM or conversation memory yet.
+This temporary integration uses one local cough case and the existing D-ID agent. The Flask backend remains in the repository for the later patient-engine integration.
 
 The complete case facts must remain server-side so students cannot inspect the browser bundle to reveal them.

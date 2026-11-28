@@ -1,12 +1,10 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
 import { DIFFICULTY_HINT, DIFFICULTY_LABEL } from "@/lib/difficulty";
-import { getScenarios } from "@/lib/scenarios";
+import { SCENARIOS } from "@/lib/scenarios";
 
-export const dynamic = "force-dynamic";
-
-export default async function Home() {
-  const scenarios = await getScenarios();
+export default function Home() {
+  const scenarios = SCENARIOS;
   return (
     <main className="app-shell">
       <header className="topbar">

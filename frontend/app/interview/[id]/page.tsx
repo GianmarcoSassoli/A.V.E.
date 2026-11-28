@@ -1,19 +1,21 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import InterviewRoom from "@/components/InterviewRoom";
-import { getScenario } from "@/lib/scenarios";
+import { getScenario, SCENARIOS } from "@/lib/scenarios";
 
 type Props = { params: Promise<{ id: string }> };
 
-export const dynamic = "force-dynamic";
+export function generateStaticParams() {
+  return SCENARIOS.map((scenario) => ({ id: scenario.id }));
+}
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
-  const scenario = await getScenario((await params).id);
+  const scenario = getScenario((await params).id);
   return { title: scenario ? `${scenario.patientName} | A.V.E.` : "A.V.E." };
 }
 
 export default async function InterviewPage({ params }: Props) {
-  const scenario = await getScenario((await params).id);
+  const scenario = getScenario((await params).id);
   if (!scenario) notFound();
   return <InterviewRoom scenario={scenario} />;
 }
