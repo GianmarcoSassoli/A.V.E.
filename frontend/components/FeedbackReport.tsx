@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import type { Scenario } from "@/lib/scenarios";
 import type {
@@ -11,7 +12,12 @@ import type {
   MissedFact,
 } from "@/lib/feedback";
 
-const LEVEL_LABEL = { full: "Uncovered", vague: "Only vague", none: "Missed" } as const;
+type FactLevel = "full" | "vague" | "none";
+type Fact = CoveredFact | MissedFact;
+
+// Badge and filter names. Every fact level maps to one colour group: green, yellow, red.
+const LEVEL_LABEL: Record<FactLevel, string> = { full: "Covered", vague: "Only vague", none: "Missed" };
+const LEVELS: FactLevel[] = ["full", "vague", "none"];
 
 type Props = {
   scenario: Scenario;
@@ -105,10 +111,9 @@ export default function FeedbackReportView({ scenario, turns, state, onRetry, on
 }
 
 function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () => void }) {
-  const facts: (CoveredFact | MissedFact)[] = [...report.facts_covered, ...report.facts_missed].sort((a, b) =>
+  const facts: Fact[] = [...report.facts_covered, ...report.facts_missed].sort((a, b) =>
     a.id.localeCompare(b.id, undefined, { numeric: true }),
   );
-  const hasKeyFacts = facts.some((fact) => fact.key);
   const areas = [
     { id: "history", label: "History taking" },
     { id: "communication", label: "Communication" },
@@ -142,8 +147,8 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
           })}
           <p className="score-caption">
             {report.facts_covered.length} of {facts.length} case facts uncovered in full.
-            {hasKeyFacts && " Key facts count double."} Facts that came out only vaguely, or that the
-            patient mentioned without being asked, count half.
+            Facts that came out only vaguely, or that the patient mentioned without being asked,
+            count half.
           </p>
         </div>
         <button className="button button-primary score-again" onClick={onRestart}>
@@ -152,17 +157,7 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
       </section>
 
       <div className="feedback-grid">
-        <section className="feedback-card checklist-card" aria-label="History checklist">
-          <div>
-            <span className="section-kicker">History taking</span>
-            <h2>Case checklist</h2>
-          </div>
-          <ul className="fact-list">
-            {facts.map((fact) => (
-              <FactRow key={fact.id} fact={fact} />
-            ))}
-          </ul>
-        </section>
+          <ChecklistCard facts={facts} />
 
         <div className="feedback-stack">
           <CriteriaCard kicker="Communication" title="How you talked" items={report.communication} />
@@ -206,7 +201,52 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
   );
 }
 
-function FactRow({ fact }: { fact: CoveredFact | MissedFact }) {
+/** Checklist with a filter by level. Title and filter stay put; only the list scrolls. */
+function ChecklistCard({ facts }: { facts: Fact[] }) {
+  const [filter, setFilter] = useState<FactLevel | "all">("all");
+  const counts = { full: 0, vague: 0, none: 0 };
+  for (const fact of facts) counts[fact.level] += 1;
+  const shown = filter === "all" ? facts : facts.filter((fact) => fact.level === filter);
+
+  return (
+    <section className="feedback-card checklist-card" aria-label="History checklist">
+      <div>
+        <span className="section-kicker">History taking</span>
+        <h2>Case checklist</h2>
+        <div className="level-filter fact-filter" role="group" aria-label="Filter the checklist">
+          <button
+            type="button"
+            className={`level-chip ${filter === "all" ? "selected" : ""}`}
+            aria-pressed={filter === "all"}
+            onClick={() => setFilter("all")}
+          >
+            All <span>({facts.length})</span>
+          </button>
+          {LEVELS.map((level) => (
+            <button
+              key={level}
+              type="button"
+              className={`level-chip fact-chip-${level} ${filter === level ? "selected" : ""}`}
+              aria-pressed={filter === level}
+              disabled={counts[level] === 0}
+              onClick={() => setFilter(level)}
+            >
+              {LEVEL_LABEL[level]} <span>({counts[level]})</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {/* Keyed by filter so the list scrolls back to the top when it changes. */}
+      <ul className="fact-list" key={filter}>
+        {shown.map((fact) => (
+          <FactRow key={fact.id} fact={fact} />
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function FactRow({ fact }: { fact: Fact }) {
   return (
     <li className={`fact fact-${fact.level}`}>
       <span className="fact-icon" aria-hidden="true">
@@ -215,7 +255,6 @@ function FactRow({ fact }: { fact: CoveredFact | MissedFact }) {
       <div>
         <div className="fact-head">
           <strong>{fact.topic}</strong>
-          {fact.key && <span className="fact-key">Key</span>}
           <span className="fact-level">{LEVEL_LABEL[fact.level]}</span>
         </div>
         {fact.level === "full" ? (

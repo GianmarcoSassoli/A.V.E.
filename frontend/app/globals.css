@@ -1760,6 +1760,40 @@ code {
   flex-direction: column;
 }
 
+/* Checklist filter: the level-chip style of DifficultyFilter, on buttons. */
+.fact-filter {
+  margin: -4px 0 14px;
+}
+
+button.level-chip {
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.level-chip:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+button.level-chip:disabled:hover {
+  border-color: var(--line);
+}
+
+.fact-chip-full.selected {
+  border-color: var(--teal);
+  background: var(--teal);
+}
+
+.fact-chip-vague.selected {
+  border-color: #a86f00;
+  background: #a86f00;
+}
+
+.fact-chip-none.selected {
+  border-color: var(--red);
+  background: var(--red);
+}
+
 .checklist-card .fact-list {
   flex: 1 1 0;
   min-height: 0;
@@ -1808,18 +1842,17 @@ code {
   text-transform: uppercase;
 }
 
-.fact-key,
 .fact-level {
+  margin-left: auto;
   padding: 2px 7px;
   border-radius: 999px;
+  background: rgb(255 255 255 / 70%);
   font-size: 0.62rem;
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.fact-key { background: rgb(16 47 53 / 8%); color: var(--navy-soft); }
-.fact-level { margin-left: auto; background: rgb(255 255 255 / 70%); }
 .fact-full .fact-level { color: var(--teal-dark); }
 .fact-vague .fact-level { color: #a86f00; }
 .fact-none .fact-level { color: var(--red); }
