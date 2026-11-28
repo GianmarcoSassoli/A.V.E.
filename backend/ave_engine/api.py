@@ -22,7 +22,7 @@ from .pipeline.anonymizer import PipelineError
 from .pipeline.markdown import MarkdownCaseError, case_to_markdown, describe_issues, markdown_to_case
 from .pipeline.run import run_pipeline_events
 from .pipeline.schema import DIFFICULTIES, CaseContent, format_issues
-from .sessions import SessionStore, public as public_session
+from .sessions import SessionStore, progress as session_progress, public as public_session
 from .temperaments import TEMPERAMENTS
 
 UPLOAD_EXTENSIONS = {".pdf", ".txt"}
@@ -156,6 +156,13 @@ def list_sessions():
     """Past practice sessions, newest first; ?scenario_id= limits them to one case."""
     scenario_id = request.args.get("scenario_id") or None
     return jsonify({"data": sessions.list(scenario_id)})
+
+
+@api.get("/progress")
+def get_progress():
+    """The student's progress over all finished sessions with patients that are still playable."""
+    playable = {scenario["id"] for scenario in cases.list_scenarios()}
+    return jsonify({"data": session_progress(sessions.all(), playable)})
 
 
 @api.get("/sessions/<string:session_id>")

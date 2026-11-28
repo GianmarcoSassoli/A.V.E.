@@ -76,20 +76,26 @@ class SessionStore:
         except json.JSONDecodeError:
             return None
 
-    def list(self, scenario_id: str | None = None) -> list[dict[str, Any]]:
-        """Session summaries (no transcript or report), newest first."""
+    def all(self, scenario_id: str | None = None) -> list[dict[str, Any]]:
+        """Full sessions (transcript and report), oldest first."""
         if not self.directory.exists():
             return []
-        summaries = []
+        found = []
         for path in self.directory.glob("s-*.json"):
             session = self.get(path.stem)
             if session is None or (scenario_id and session.get("scenario_id") != scenario_id):
                 continue
-            summaries.append(summary(session))
-        return sorted(summaries, key=lambda item: item["createdAt"], reverse=True)
+            found.append(session)
+        return sorted(found, key=lambda item: item["created_at"])
+
+    def list(self, scenario_id: str | None = None) -> list[dict[str, Any]]:
+        """Session summaries (no transcript or report), newest first."""
+        return [summary(session) for session in reversed(self.all(scenario_id))]
 
 
 def summary(session: dict[str, Any]) -> dict[str, Any]:
+    report = session.get("report") or {}
+    covered = len(report.get("facts_covered", []))
     return {
         "id": session["id"],
         "scenarioId": session["scenario_id"],
@@ -97,7 +103,94 @@ def summary(session: dict[str, Any]) -> dict[str, Any]:
         "totalScore": session.get("total_score"),
         "summary": session.get("summary", ""),
         "turnCount": len(session.get("turns", [])),
+        "areaScores": _area_scores(report),
+        "factsCovered": covered,
+        "factsTotal": covered + len(report.get("facts_missed", [])),
     }
+
+
+def _area_scores(report: dict[str, Any]) -> dict[str, int]:
+    areas = report.get("area_scores") or {}
+    return {key: areas[key] for key in AREA_LABELS if isinstance(areas.get(key), (int, float))}
+
+
+def _mean(values: list[float]) -> int | None:
+    return round(sum(values) / len(values)) if values else None
+
+
+def progress(sessions: list[dict[str, Any]], playable_ids: set[str] | None = None) -> dict[str, Any]:
+    """Progress across finished sessions (oldest first, as SessionStore.all returns them).
+
+    Averages use each patient's latest session, so they show where the student stands
+    now rather than every early attempt. `improvement` is the mean change from the
+    first to the latest score over patients practised more than once. Missed topics
+    count only topic names, which the feedback report already shows the student;
+    never a fact's clinical truth. `playable_ids` drops sessions of removed cases.
+    """
+    if playable_ids is not None:
+        sessions = [s for s in sessions if s.get("scenario_id") in playable_ids]
+    by_patient: dict[str, list[dict[str, Any]]] = {}
+    for session in sessions:
+        by_patient.setdefault(session["scenario_id"], []).append(session)
+
+    latest = [runs[-1] for runs in by_patient.values()]
+    latest_scores = [s["total_score"] for s in latest if isinstance(s.get("total_score"), (int, float))]
+    changes = [
+        runs[-1]["total_score"] - runs[0]["total_score"]
+        for runs in by_patient.values()
+        if len(runs) > 1
+        and isinstance(runs[0].get("total_score"), (int, float))
+        and isinstance(runs[-1].get("total_score"), (int, float))
+    ]
+    first = [runs[0] for runs in by_patient.values()]
+    first_scores = [s["total_score"] for s in first if isinstance(s.get("total_score"), (int, float))]
+
+    topics: dict[str, dict[str, Any]] = {}
+    for session in sessions:
+        report = session.get("report") or {}
+        seen: dict[str, bool] = {}
+        for fact in report.get("facts_covered", []):
+            seen.setdefault(_topic_key(fact), False)
+        for fact in report.get("facts_missed", []):
+            seen[_topic_key(fact)] = True
+        for key, missed in seen.items():
+            if not key:
+                continue
+            entry = topics.setdefault(key, {"topic": key, "missed": 0, "sessions": 0})
+            entry["sessions"] += 1
+            entry["missed"] += int(missed)
+    missed_topics = sorted(
+        (t for t in topics.values() if t["missed"]),
+        key=lambda t: (-t["missed"] / t["sessions"], -t["missed"], t["topic"]),
+    )
+
+    return {
+        "sessionCount": len(sessions),
+        "patientsPractised": len(by_patient),
+        "averageScore": _mean(latest_scores),
+        "improvement": _mean(changes),
+        "retriedPatients": len(changes),
+        "firstAverageScore": _mean(first_scores),
+        "areaAverages": _area_averages(latest),
+        "firstAreaAverages": _area_averages(first),
+        "trend": [
+            {"sessionId": s["id"], "scenarioId": s["scenario_id"], "createdAt": s["created_at"], "totalScore": s.get("total_score")}
+            for s in sessions
+        ],
+        "missedTopics": missed_topics[:8],
+    }
+
+
+def _area_averages(sessions: list[dict[str, Any]]) -> dict[str, int | None]:
+    values: dict[str, list[float]] = {key: [] for key in AREA_LABELS}
+    for session in sessions:
+        for key, value in _area_scores(session.get("report") or {}).items():
+            values[key].append(value)
+    return {key: _mean(items) for key, items in values.items()}
+
+
+def _topic_key(fact: dict[str, Any]) -> str:
+    return str(fact.get("topic") or "").strip().lower()
 
 
 def public(session: dict[str, Any]) -> dict[str, Any]:
