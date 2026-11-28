@@ -27,7 +27,11 @@ const nextId = () => `m${++messageCounter}`;
 // OpenAI (through the Flask backend) writes every patient reply. D-ID only animates
 // and speaks it: each case has its own D-ID agent (face + voice), served with the case.
 export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
+  // Two stacked videos: the idle loop always plays underneath and the live WebRTC
+  // stream fades in on top while the patient talks. Swapping one element's source
+  // made the browser reset it on every turn, which flickered and froze.
   const videoRef = useRef<HTMLVideoElement>(null);
+  const liveVideoRef = useRef<HTMLVideoElement>(null);
   const managerRef = useRef<AgentManager | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
@@ -39,6 +43,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
   const [activity, setActivity] = useState<Activity>("idle");
   const [poster, setPoster] = useState("");
+  const [liveVisible, setLiveVisible] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [latency, setLatency] = useState<TurnLatency | null>(null);
@@ -62,11 +67,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     managerRef.current = null;
 
     streamRef.current = null;
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-      videoRef.current.removeAttribute("src");
-      videoRef.current.load();
-    }
+    if (liveVideoRef.current) liveVideoRef.current.srcObject = null;
+    setLiveVisible(false);
     setConnection("disconnected");
     setActivity("idle");
   }, []);
@@ -82,27 +84,26 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const createManager = useCallback(async () => {
     if (!avatar) throw new Error("This case has no avatar.");
     const did = await import("@d-id/client-sdk");
-    // Talks/Clips streams only carry video while the agent speaks. In between we
-    // loop the agent's idle video so the patient keeps breathing and blinking.
+    // Talks/Clips streams only carry video while the agent speaks. In between the
+    // live layer is hidden and the idle loop underneath keeps the patient breathing.
+    const attachLive = (stream: MediaStream) => {
+      const live = liveVideoRef.current;
+      if (!live || live.srcObject === stream) return;
+      live.srcObject = stream;
+      void live.play().catch(() => undefined);
+    };
+    // Reveal the live layer only once it shows a new frame, so the last frame of
+    // the previous answer never flashes up.
     const showLive = () => {
-      const video = videoRef.current;
-      if (!video || !streamRef.current) return;
-      video.removeAttribute("src");
-      video.loop = false;
-      video.muted = false;
-      video.srcObject = streamRef.current;
-      void video.play().catch(() => undefined);
+      const live = liveVideoRef.current as
+        | (HTMLVideoElement & { requestVideoFrameCallback?: (callback: () => void) => number })
+        | null;
+      if (!live) return;
+      void live.play().catch(() => undefined);
+      if (live.requestVideoFrameCallback) live.requestVideoFrameCallback(() => setLiveVisible(true));
+      else setLiveVisible(true);
     };
-    const showIdle = () => {
-      const video = videoRef.current;
-      const idle = managerRef.current?.agent.idle_video;
-      if (!video || !idle) return;
-      video.srcObject = null;
-      video.src = idle;
-      video.loop = true;
-      video.muted = true;
-      void video.play().catch(() => undefined);
-    };
+    const showIdle = () => setLiveVisible(false);
     const markSpeaking = () => {
       const started = turnStartRef.current;
       if (started === null) return;
@@ -115,6 +116,15 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       callbacks: {
         onSrcObjectReady(stream) {
           streamRef.current = stream;
+          attachLive(stream);
+          // The page-load effect normally starts the idle loop; cover the case where
+          // "Start session" was clicked before it finished.
+          const idleVideo = videoRef.current;
+          const idle = managerRef.current?.agent.idle_video;
+          if (idleVideo && idle && !idleVideo.src) {
+            idleVideo.src = idle;
+            void idleVideo.play().catch(() => undefined);
+          }
           if (managerRef.current?.agent.avatar.type === "expressive") showLive();
           else showIdle();
         },
@@ -165,7 +175,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         // scaled to the panel. Loop the idle video instead: full size, real background.
         const video = videoRef.current;
         const idle = manager.agent.idle_video;
-        if (video && idle && !video.srcObject) {
+        if (video && idle && !video.src) {
           video.src = idle;
           video.loop = true;
           video.muted = true;
@@ -373,7 +383,13 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           )}
 
           <div className="video-frame">
-            <video ref={videoRef} poster={poster || undefined} autoPlay playsInline />
+            <video ref={videoRef} poster={poster || undefined} autoPlay muted loop playsInline />
+            <video
+              ref={liveVideoRef}
+              className={`live-video ${liveVisible ? "live-video-visible" : ""}`}
+              autoPlay
+              playsInline
+            />
             {!poster && !connected && (
               <div className="video-empty">
                 <span className="avatar-placeholder" aria-hidden="true">

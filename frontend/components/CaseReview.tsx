@@ -40,7 +40,8 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: json, difficulty, approve }),
       });
-      const result = (await response.json()) as { ok?: boolean; errors?: string[]; avatarError?: string | null };
+      // A non-JSON reply (e.g. Flask's HTML 413 page) is a server error, not a network one.
+      const result = (await response.json().catch(() => ({}))) as { ok?: boolean; errors?: string[]; avatarError?: string | null };
       if (!response.ok || !result.ok) {
         setErrors(result.errors ?? [`Save failed (${response.status}).`]);
         return;

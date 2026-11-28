@@ -212,13 +212,30 @@ def preferred_presenter_id(sex: str, group: str) -> str:
     return _env("DID_DEFAULT_PRESENTER_ID")
 
 
+def _person(name: str | None) -> str:
+    """'Dylan_Grey_Suit Lobby' and 'Dylan' are the same actor."""
+    return re.split(r"[_\s]", (name or "").strip(), maxsplit=1)[0].casefold()
+
+
 def pick_presenter(presenters: list[dict[str, Any]], sex: str, used: set[str], seed: str) -> dict[str, Any]:
     usable = [p for p in presenters if p.get("presenter_id") and p.get("is_streamable") is not False]
+    # Greenscreen presenters have no background and come as square or full-body
+    # portrait videos, so the patient panel shows a white void or cuts off the head.
+    # The others are 16:9 head-and-shoulders shots in a real room (home, office, lobby).
+    with_background = [p for p in usable if not p.get("is_greenscreen")]
+    usable = with_background or usable
     if sex in ("female", "male"):
         usable = [p for p in usable if p.get("gender") == sex]
     if not usable:
         raise AvatarError(f"D-ID has no stock presenter for sex '{sex}'.")
-    fresh = [p for p in usable if p["presenter_id"] not in used] or usable  # reuse only when all are taken
+    # D-ID has the same actor in several outfits ("Adam" x12), so a face counts as
+    # used by its actor's name too. Reuse only when every face is taken.
+    used_people = {_person(p.get("name")) for p in presenters if p.get("presenter_id") in used}
+    fresh = (
+        [p for p in usable if p["presenter_id"] not in used and _person(p.get("name")) not in used_people]
+        or [p for p in usable if p["presenter_id"] not in used]
+        or usable
+    )
     fresh.sort(key=lambda p: p["presenter_id"])
     index = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(fresh)
     return fresh[index]
