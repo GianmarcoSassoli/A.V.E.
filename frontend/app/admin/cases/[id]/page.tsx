@@ -14,6 +14,7 @@ type AuthoringCase = {
     difficulty: Difficulty | null;
     case: { title: string; suggested_difficulty: { level: Difficulty; reason: string } } & Record<string, unknown>;
   };
+  markdown: string;
 };
 
 export default async function AdminCasePage({ params }: { params: Promise<{ id: string }> }) {
@@ -21,7 +22,7 @@ export default async function AdminCasePage({ params }: { params: Promise<{ id: 
   const data = await backendGet<AuthoringCase>(`/authoring/cases/${encodeURIComponent(id)}`);
   if (!data) notFound();
 
-  const { caseFile } = data;
+  const { caseFile, markdown } = data;
 
   return (
     <main className="app-shell">
@@ -43,14 +44,14 @@ export default async function AdminCasePage({ params }: { params: Promise<{ id: 
           <h1>{caseFile.case.title}</h1>
         </div>
         <p className="intro-copy">
-          Check the case against the anonymized record, correct the JSON, choose a level and publish.
+          Check and correct the case text, choose a level and publish.
           Publishing creates the patient&apos;s D-ID avatar if it has none. Only published cases appear in the student view.
         </p>
       </section>
 
       <CaseReview
         caseId={caseFile.case_id}
-        initialJson={JSON.stringify(caseFile.case, null, 2)}
+        initialMarkdown={markdown}
         initialDifficulty={caseFile.difficulty}
         suggested={caseFile.case.suggested_difficulty}
         status={caseFile.status}

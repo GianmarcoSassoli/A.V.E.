@@ -18,6 +18,7 @@ from .cases import CaseRepository
 from .conversation import ConversationError, PatientConversation, parse_history
 from .llm import BudgetExceededError, OpenAICallError
 from .pipeline.anonymizer import PipelineError
+from .pipeline.markdown import MarkdownCaseError, case_to_markdown, describe_issues, markdown_to_case
 from .pipeline.run import run_pipeline_events
 from .pipeline.schema import DIFFICULTIES, CaseContent, format_issues
 
@@ -171,6 +172,7 @@ def get_uploaded_case(case_id: str):
     return jsonify({
         "data": {
             "caseFile": case_file.model_dump(mode="json"),
+            "markdown": case_to_markdown(case_file.case),
             "anonymizedText": anonymized_text,
             "report": report,
         }
@@ -179,23 +181,36 @@ def get_uploaded_case(case_id: str):
 
 @api.put("/authoring/cases/<string:case_id>")
 def save_uploaded_case(case_id: str):
-    """Body: {"content": "<case JSON as text>", "difficulty": "easy|medium|hard|null", "approve": bool}.
+    """Body: {"markdown": "<case as Markdown>" | "content": "<case JSON as text>",
+    "difficulty": "easy|medium|hard|null", "approve": bool}.
     Saving keeps the status; approving makes the case playable. No OpenAI call."""
     existing = cases.uploads.get(case_id)
     if existing is None:
         return jsonify({"errors": ["Case not found."]}), 404
     payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
-        return jsonify({"errors": ["Missing case JSON."]}), 400
+    if not isinstance(payload, dict):
+        return jsonify({"errors": ["Missing case content."]}), 400
 
-    try:
-        raw = json.loads(payload["content"])
-    except json.JSONDecodeError as error:
-        return jsonify({"errors": [f"Invalid JSON: {error}"]}), 400
-    try:
-        content = CaseContent.model_validate(raw)
-    except ValidationError as error:
-        return jsonify({"errors": format_issues(error)}), 400
+    if isinstance(payload.get("markdown"), str):
+        try:
+            raw = markdown_to_case(payload["markdown"], existing.case)
+        except MarkdownCaseError as error:
+            return jsonify({"errors": error.problems}), 400
+        try:
+            content = CaseContent.model_validate(raw)
+        except ValidationError as error:
+            return jsonify({"errors": describe_issues(format_issues(error), raw)}), 400
+    elif isinstance(payload.get("content"), str):
+        try:
+            raw = json.loads(payload["content"])
+        except json.JSONDecodeError as error:
+            return jsonify({"errors": [f"Invalid JSON: {error}"]}), 400
+        try:
+            content = CaseContent.model_validate(raw)
+        except ValidationError as error:
+            return jsonify({"errors": format_issues(error)}), 400
+    else:
+        return jsonify({"errors": ["Missing case content."]}), 400
 
     difficulty = payload.get("difficulty") if payload.get("difficulty") in DIFFICULTIES else None
     approve = payload.get("approve") is True

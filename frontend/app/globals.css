@@ -89,9 +89,11 @@ a:focus-visible {
 }
 
 .brand-mark svg {
-  width: 25px;
+  width: 26px;
   stroke: #fff;
-  stroke-width: 1.8;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .brand > span:last-child {
@@ -840,16 +842,15 @@ code {
 .case-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 20px;
+  gap: 16px;
 }
 
 .case-card {
   display: flex;
-  min-height: 340px;
   flex-direction: column;
-  padding: 24px;
+  padding: 18px 20px 20px;
   border: 1px solid rgb(201 213 207 / 85%);
-  border-radius: 24px;
+  border-radius: 20px;
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   color: inherit;
@@ -866,28 +867,15 @@ code {
 .case-card-top {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
-  margin-bottom: 22px;
+  justify-content: flex-end;
+  margin-bottom: 4px;
 }
 
-.case-avatar {
-  display: grid;
-  width: 52px;
-  height: 52px;
-  place-items: center;
-  border-radius: 16px;
-  background: radial-gradient(circle at 50% 32%, #e1ebe5 0, #cbdcd4 60%, #b7cec5 100%);
-  color: var(--navy-soft);
-  font-family: "Manrope", sans-serif;
-  font-size: 0.95rem;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-}
 
 .case-card h2 {
   margin: 0;
   font-family: "Manrope", sans-serif;
-  font-size: 1.2rem;
+  font-size: 1.3rem;
   font-weight: 700;
   letter-spacing: -0.02em;
 }
@@ -895,41 +883,31 @@ code {
 .case-demographics {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: 0.82rem;
   font-weight: 600;
 }
 
 .case-task {
-  margin: 14px 0 0;
+  margin: 10px 0 0;
   color: var(--navy-soft);
-  font-size: 0.84rem;
-  line-height: 1.6;
+  font-size: 0.92rem;
+  line-height: 1.55;
 }
 
 .case-card-footer {
   display: grid;
   gap: 16px;
   margin-top: auto;
-  padding-top: 20px;
+  padding-top: 16px;
 }
 
-.case-hint {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: #fafbf8;
-  border: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.5;
-}
 
 .case-start {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   color: var(--teal);
-  font-size: 0.82rem;
+  font-size: 0.88rem;
   font-weight: 700;
 }
 
@@ -983,11 +961,95 @@ code {
 }
 
 /* Patient list toolbar and upload */
+.level-filter {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.level-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--navy-soft);
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.level-chip span {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.level-chip:hover {
+  border-color: var(--teal);
+}
+
+.level-chip.selected {
+  border-color: var(--navy);
+  background: var(--navy);
+  color: #fff;
+}
+
+.level-chip.selected span {
+  color: rgb(255 255 255 / 70%);
+}
+
+.level-chip-easy.selected {
+  border-color: #0a8a6c;
+  background: #0a8a6c;
+}
+
+.level-chip-medium.selected {
+  border-color: #a86f00;
+  background: #a86f00;
+}
+
+.level-chip-hard.selected {
+  border-color: #c2364a;
+  background: #c2364a;
+}
+
+.filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 22px;
+  margin: -4px 0 16px;
+}
+
+.status-chip-pending.selected {
+  border-color: #8a641a;
+  background: #8a641a;
+}
+
+.status-chip-approved.selected {
+  border-color: var(--teal-dark);
+  background: var(--teal-dark);
+}
+
+.list-empty {
+  margin: 8px 0 0;
+  padding: 28px 20px;
+  border: 1px dashed #cdd8d3;
+  border-radius: 18px;
+  color: var(--muted);
+  font-size: 0.86rem;
+  text-align: center;
+}
+
 .list-toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 20px;
+  gap: 14px 20px;
   margin-bottom: 18px;
 }
 
@@ -1082,57 +1144,12 @@ code {
   gap: 6px;
 }
 
-.uploaded-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 9px;
-  border: 1px solid #c9d3e6;
-  border-radius: 999px;
-  background: #eef2fa;
-  color: #3d5785;
-  font-size: 0.64rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-}
 
-.pending-list {
-  margin-top: 24px;
-  padding: 18px 20px;
-  border: 1px dashed #cdd8d3;
-  border-radius: 18px;
-  background: rgb(255 254 251 / 60%);
-}
 
-.pending-list ul {
-  display: grid;
-  gap: 8px;
-  margin: 6px 0 0;
-  padding: 0;
-  list-style: none;
-}
 
-.pending-list li {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  font-size: 0.82rem;
-}
 
-.pending-list li span {
-  flex: 1;
-  color: var(--navy-soft);
-  font-weight: 600;
-}
 
-.pending-list small {
-  color: var(--muted);
-}
 
-.pending-list a {
-  color: var(--teal);
-  font-weight: 700;
-  text-decoration: none;
-}
 
 /* Teacher admin */
 .admin-intro {
@@ -1268,23 +1285,24 @@ code {
   opacity: 1;
 }
 
-.case-json {
+.case-markdown {
   display: block;
   width: 100%;
-  min-height: 520px;
+  min-height: 620px;
   margin-top: 6px;
-  padding: 14px;
+  padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: 12px;
   background: #fafbf8;
   color: var(--navy);
   font-family: ui-monospace, "SF Mono", Menlo, monospace;
-  font-size: 0.74rem;
-  line-height: 1.55;
+  font-size: 0.8rem;
+  line-height: 1.7;
+  tab-size: 2;
   resize: vertical;
 }
 
-.case-json.invalid {
+.case-markdown.invalid {
   border-color: #e3a7a7;
 }
 
@@ -1294,8 +1312,26 @@ code {
   font-size: 0.72rem;
 }
 
-.json-status.invalid {
-  color: var(--red);
+.markdown-help {
+  margin-top: 8px;
+  color: var(--navy-soft);
+  font-size: 0.74rem;
+  line-height: 1.6;
+}
+
+.markdown-help summary {
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.markdown-help ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+.markdown-help code {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 0.72rem;
 }
 
 .notice ul {
@@ -1311,29 +1347,8 @@ code {
   margin-top: 16px;
 }
 
-.review-panel {
-  margin-top: 14px;
-  padding: 14px 18px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
-  font-size: 0.8rem;
-}
 
-.review-panel summary {
-  color: var(--navy-soft);
-  cursor: pointer;
-  font-weight: 600;
-}
 
-.review-panel pre {
-  max-height: 420px;
-  overflow: auto;
-  margin: 12px 0 0;
-  font-size: 0.72rem;
-  line-height: 1.5;
-  white-space: pre-wrap;
-}
 
 .sr-only {
   position: absolute;

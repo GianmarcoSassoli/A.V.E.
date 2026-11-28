@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
+import { DifficultyFilter, countByLevel, filterHref, parseLevel } from "@/components/DifficultyFilter";
 import { UploadRecordButton } from "@/components/UploadRecordButton";
 import { backendGet } from "@/lib/backend";
 import { DIFFICULTY_LABEL, type Difficulty } from "@/lib/difficulty";
@@ -14,7 +15,28 @@ type AdminCase = {
   createdAt: string;
 };
 
-export default async function AdminPage() {
+type Status = AdminCase["status"];
+const STATUS_OPTIONS: { value: Status | null; label: string }[] = [
+  { value: null, label: "All cases" },
+  { value: "pending", label: "Pending" },
+  { value: "approved", label: "Published" },
+];
+
+function parseStatus(value: string | string[] | undefined): Status | null {
+  if (value === "pending") return "pending";
+  if (value === "published" || value === "approved") return "approved";
+  return null;
+}
+
+export default async function AdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ level?: string | string[]; status?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const level = parseLevel(params.level);
+  const status = parseStatus(params.status);
+  const statusParam = status === "approved" ? "published" : status;
   let cases: AdminCase[] = [];
   let backendError: string | null = null;
 
@@ -26,13 +48,17 @@ export default async function AdminPage() {
 
   const pendingCount = cases.filter((item) => item.status === "pending").length;
   const publishedCount = cases.filter((item) => item.status === "approved").length;
+  // Each filter's counts reflect the other filter, so the numbers match what a click shows.
+  const byLevel = level ? cases.filter((item) => item.difficulty === level) : cases;
+  const byStatus = status ? cases.filter((item) => item.status === status) : cases;
+  const visible = byLevel.filter((item) => !status || item.status === status);
 
   return (
     <main className="app-shell">
       <header className="topbar">
         <BrandLink />
         <div className="session-meta">
-          <Link className="back-link" href="/">Student view</Link>
+          <span className="session-label">Teacher admin</span>
         </div>
       </header>
 
@@ -55,6 +81,32 @@ export default async function AdminPage() {
         <UploadRecordButton />
       </div>
 
+      {cases.length > 0 && (
+        <div className="filter-row">
+          <nav className="level-filter" aria-label="Filter by status">
+            {STATUS_OPTIONS.map((option) => (
+              <Link
+                key={option.label}
+                href={filterHref("/admin", { status: option.value === "approved" ? "published" : option.value, level })}
+                className={`level-chip status-chip-${option.value ?? "all"} ${status === option.value ? "selected" : ""}`}
+                aria-current={status === option.value ? "page" : undefined}
+              >
+                {option.label}{" "}
+                <span>{option.value ? byLevel.filter((item) => item.status === option.value).length : byLevel.length}</span>
+              </Link>
+            ))}
+          </nav>
+          <DifficultyFilter
+            basePath="/admin"
+            keep={{ status: statusParam }}
+            allLabel="All levels"
+            current={level}
+            counts={countByLevel(byStatus)}
+            total={byStatus.length}
+          />
+        </div>
+      )}
+
       {backendError && (
         <div className="notice notice-warning" role="alert">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -74,9 +126,13 @@ export default async function AdminPage() {
         </section>
       )}
 
-      {cases.length > 0 && (
+      {cases.length > 0 && visible.length === 0 && (
+        <p className="list-empty">No {status === "pending" ? "pending " : status === "approved" ? "published " : ""}{level ? `${DIFFICULTY_LABEL[level].toLowerCase()} ` : ""}cases.</p>
+      )}
+
+      {visible.length > 0 && (
         <section className="admin-case-list" aria-label="Patient cases">
-          {cases.map((item) => (
+          {visible.map((item) => (
             <article className="admin-case-row" key={item.id}>
               <div>
                 <div className="admin-case-meta">

@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
-import { DIFFICULTY_HINT, DIFFICULTY_LABEL } from "@/lib/difficulty";
+import { DifficultyFilter, countByLevel, parseLevel } from "@/components/DifficultyFilter";
+import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import { getScenarios, type Scenario } from "@/lib/scenarios";
 
 // Patients come from the Flask API; approved uploads appear without a rebuild.
 export const dynamic = "force-dynamic";
 
-export default async function Home() {
+export default async function Home({ searchParams }: { searchParams: Promise<{ level?: string | string[] }> }) {
+  const level = parseLevel((await searchParams).level);
   let scenarios: Scenario[] = [];
   let backendError: string | null = null;
   try {
@@ -14,6 +16,8 @@ export default async function Home() {
   } catch (error) {
     backendError = error instanceof Error ? error.message : "The backend is not reachable.";
   }
+
+  const visible = level ? scenarios.filter((scenario) => scenario.difficulty === level) : scenarios;
 
   return (
     <main className="app-shell">
@@ -40,6 +44,7 @@ export default async function Home() {
           <span className="section-kicker">Patients</span>
           <h2>{scenarios.length} available</h2>
         </div>
+        <DifficultyFilter basePath="/" current={level} counts={countByLevel(scenarios)} total={scenarios.length} />
       </div>
 
       {backendError && (
@@ -55,18 +60,10 @@ export default async function Home() {
       )}
 
       <section className="case-grid" aria-label="Available patients">
-        {scenarios.map((scenario) => (
+        {visible.map((scenario) => (
           <Link key={scenario.id} className="case-card" href={`/interview/${scenario.id}`}>
             <div className="case-card-top">
-              <span className="case-avatar" aria-hidden="true">
-                {scenario.patientName
-                  .split(" ")
-                  .map((part) => part[0])
-                  .join("")
-                  .slice(0, 3)}
-              </span>
               <span className="case-tags">
-                {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
                 <span className={`difficulty difficulty-${scenario.difficulty}`}>
                   {DIFFICULTY_LABEL[scenario.difficulty]}
                 </span>
@@ -74,7 +71,6 @@ export default async function Home() {
             </div>
 
             <div className="case-card-body">
-              <span className="section-kicker">Virtual patient</span>
               <h2>{scenario.patientName}</h2>
               <p className="case-demographics">
                 {scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span>
@@ -83,7 +79,6 @@ export default async function Home() {
             </div>
 
             <div className="case-card-footer">
-              <p className="case-hint">{DIFFICULTY_HINT[scenario.difficulty]}</p>
               <span className="case-start">
                 Start interview
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
@@ -94,6 +89,10 @@ export default async function Home() {
           </Link>
         ))}
       </section>
+
+      {!backendError && visible.length === 0 && (
+        <p className="list-empty">No {level ? `${DIFFICULTY_LABEL[level].toLowerCase()} ` : ""}patients available yet.</p>
+      )}
 
       <footer className="footer">
         <span>A.V.E. clinical simulation</span>

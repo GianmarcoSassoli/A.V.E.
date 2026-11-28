@@ -22,7 +22,7 @@ browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ─
 - **Student patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`). It shows the built-in case plus uploaded cases a teacher published.
 - **Teacher admin** (`/admin`): upload PDF or text clinical records, see pending and published cases, and open a case for review. There is no authentication in the current demo.
 - **Interview** (`/interview/[id]`): every question goes to Flask (`POST /api/v1/respond`), where OpenAI answers as the patient from the case sheet. The case's own D-ID agent then speaks and animates that answer. Each case has its own face: the backend creates a D-ID agent when a teacher publishes a case. A case without one runs as text chat.
-- **Case review** (`/admin/cases/[id]`): the teacher edits the case JSON, picks a level (Easy/Medium/Hard), and publishes. Publishing creates the case's D-ID avatar when needed. The original `/review/[id]` route redirects here for compatibility.
+- **Case review** (`/admin/cases/[id]`): the teacher edits the case as Markdown, picks a level (Easy/Medium/Hard), and publishes. Publishing creates the case's D-ID avatar when needed. The original `/review/[id]` route redirects here for compatibility.
 
 ## Quick start
 
