@@ -32,4 +32,5 @@ Read these before planning or building anything:
 - Config: `NEXT_PUBLIC_DID_AGENT_ID` and `NEXT_PUBLIC_DID_CLIENT_KEY` in `.env.local`; `OPENAI_API_KEY` in `.env`. Only D-ID client keys may use the `NEXT_PUBLIC_` prefix.
 - Install: `npm install`. Run: `npm run dev` (http://localhost:3000). Check: `npm run build`.
 - Tests: none yet; the disclosure/consistency test set (MVP 9) still has to be built.
+- Routes: `/` lists the patients (`app/page.tsx`); `/interview/[id]` is the interview (`components/InterviewRoom.tsx`). The patient list comes from `lib/scenarios.ts` (server-only, reads `cases/cases.json`); never import it into a client component, or the case facts end up in the browser bundle. Client code imports labels from `lib/difficulty.ts` instead.
 - `app/api/talk/*` and `lib/did.ts` are the old rendered-MP4 path, unused by the page.
