@@ -19,9 +19,10 @@ browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ─
    └──► D-ID agent of this case (face + voice)  └──► local Presidio anonymizer, backend/data/cases, D-ID API (creates agents)
 ```
 
-- **Patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`): the built-in case plus uploaded cases a teacher approved.
-- **Interview** (`/interview/[id]`): every question goes to Flask (`POST /api/v1/respond`), where OpenAI answers as the patient from the case sheet. The case's own D-ID agent then speaks and animates that answer. Each case has its own face: the backend creates a D-ID agent when a teacher approves a case. A case without one runs as text chat.
-- **Upload clinical record** (button on `/`): the browser posts the file to Flask, which runs the pipeline and streams progress back. When it finishes, `/review/[id]` opens: the teacher edits the case JSON, picks a level (Easy/Medium/Hard) and approves. Approved cases appear in the list with an **Uploaded** badge.
+- **Student patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`). It shows the built-in case plus uploaded cases a teacher published.
+- **Teacher admin** (`/admin`): upload PDF or text clinical records, see pending and published cases, and open a case for review. There is no authentication in the current demo.
+- **Interview** (`/interview/[id]`): every question goes to Flask (`POST /api/v1/respond`), where OpenAI answers as the patient from the case sheet. The case's own D-ID agent then speaks and animates that answer. Each case has its own face: the backend creates a D-ID agent when a teacher publishes a case. A case without one runs as text chat.
+- **Case review** (`/admin/cases/[id]`): the teacher edits the case JSON, picks a level (Easy/Medium/Hard), and publishes. Publishing creates the case's D-ID avatar when needed. The original `/review/[id]` route redirects here for compatibility.
 
 ## Quick start
 

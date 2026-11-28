@@ -48,10 +48,10 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
       }
       if (approve && result.avatarError) {
         // Approved and playable, but without its own face: the interview runs text-only.
-        setMessage(`Approved, but the patient's avatar could not be created: ${result.avatarError} Approve again to retry.`);
+        setMessage(`Published, but the patient's avatar could not be created: ${result.avatarError} Publish again to retry.`);
         router.refresh();
       } else if (approve) {
-        router.push("/");
+        router.push("/admin");
         router.refresh();
       } else {
         setMessage("Saved. The case is still pending.");
@@ -128,8 +128,8 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
           {busy
             ? status === "approved" ? "Saving…" : "Creating avatar…"
             : status === "approved"
-              ? "Save and keep approved"
-              : "Approve and create avatar"}
+              ? "Save and keep published"
+              : "Publish and create avatar"}
         </button>
       </div>
     </section>

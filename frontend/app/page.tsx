@@ -1,18 +1,16 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
-import { UploadRecordButton } from "@/components/UploadRecordButton";
 import { DIFFICULTY_HINT, DIFFICULTY_LABEL } from "@/lib/difficulty";
-import { getPendingCases, getScenarios, type PendingCase, type Scenario } from "@/lib/scenarios";
+import { getScenarios, type Scenario } from "@/lib/scenarios";
 
 // Patients come from the Flask API; approved uploads appear without a rebuild.
 export const dynamic = "force-dynamic";
 
 export default async function Home() {
   let scenarios: Scenario[] = [];
-  let pending: PendingCase[] = [];
   let backendError: string | null = null;
   try {
-    [scenarios, pending] = await Promise.all([getScenarios(), getPendingCases()]);
+    scenarios = await getScenarios();
   } catch (error) {
     backendError = error instanceof Error ? error.message : "The backend is not reachable.";
   }
@@ -42,7 +40,6 @@ export default async function Home() {
           <span className="section-kicker">Patients</span>
           <h2>{scenarios.length} available</h2>
         </div>
-        <UploadRecordButton />
       </div>
 
       {backendError && (
@@ -97,21 +94,6 @@ export default async function Home() {
           </Link>
         ))}
       </section>
-
-      {pending.length > 0 && (
-        <section className="pending-list" aria-label="Cases awaiting review">
-          <span className="section-kicker">Awaiting teacher review</span>
-          <ul>
-            {pending.map((item) => (
-              <li key={item.id}>
-                <span>{item.title}</span>
-                <small>{new Date(item.createdAt).toLocaleString("en-GB")}</small>
-                <Link href={`/review/${item.id}`}>Review</Link>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
 
       <footer className="footer">
         <span>A.V.E. clinical simulation</span>

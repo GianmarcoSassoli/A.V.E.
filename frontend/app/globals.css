@@ -1134,6 +1134,92 @@ code {
   text-decoration: none;
 }
 
+/* Teacher admin */
+.admin-intro {
+  padding-bottom: 38px;
+}
+
+.admin-case-list {
+  display: grid;
+  gap: 12px;
+}
+
+.admin-case-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  padding: 20px 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.admin-case-row h2,
+.admin-empty h2 {
+  margin: 8px 0 3px;
+  font-family: "Manrope", sans-serif;
+  color: var(--navy);
+  font-size: 1rem;
+}
+
+.admin-case-row p,
+.admin-empty p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.admin-case-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.case-status {
+  display: inline-flex;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.case-status-pending {
+  background: #fff3d8;
+  color: #8a641a;
+}
+
+.case-status-approved {
+  background: #e5f4ee;
+  color: var(--teal-dark);
+}
+
+.admin-empty {
+  padding: 42px 24px;
+  border: 1px dashed #cdd8d3;
+  border-radius: 18px;
+  text-align: center;
+}
+
+.admin-empty h2 {
+  font-size: 1.1rem;
+}
+
+.admin-empty p {
+  margin-top: 6px;
+  font-size: 0.82rem;
+}
+
+.footer a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.footer a:hover {
+  color: var(--teal);
+}
+
 /* Teacher review */
 .review-intro {
   padding-top: 48px;
@@ -1374,6 +1460,15 @@ code {
   .review-level {
     flex-direction: column;
     align-items: stretch;
+  }
+
+  .admin-case-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .admin-case-row .button {
+    width: 100%;
   }
 
   .upload-area {
