@@ -1,8 +1,10 @@
-"""Live patient interview: OpenAI writes each patient reply from the case sheet.
+"""Fast, stateful patient interview engine.
 
-The browser sends the conversation so far with every turn (the server keeps no
-session state). The case sheet given to the model leaves out the diagnosis and
-all exam and test results, so the patient cannot leak them.
+Upload-time compilation prepares several lay-language disclosure levels. At
+runtime one fast structured OpenAI call understands the student's question,
+applies disclosure policy, and writes the spoken reply with its emotion. The
+server remembers only disclosure levels and emotion; the browser still supplies
+recent conversation text.
 
 This is the only importer of CONVERSATION_MINT (see llm/safe_input.py).
 """
@@ -11,35 +13,24 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
-from typing import Any
+import re
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .avatars import tts_voice
 from .cases import CaseRepository
-from .emotion import EMOTIONS, normalise, voice_delivery
-from .temperaments import preset, sheet_section
-from .llm import ChatMessage, ChatRequest, SystemPrompt, chat, load_openai_settings
+from .emotion import normalise, voice_delivery
+from .interview_state import InterviewStateStore
+from .llm import ChatMessage, ChatRequest, OpenAICallError, SystemPrompt, chat, load_openai_settings
 from .llm.safe_input import CONVERSATION_MINT, AnonymizedText
+from .pipeline.schema import strict_json_schema
+from .temperaments import preset, sheet_section
 
-MAX_HISTORY_MESSAGES = 60
+MAX_HISTORY_MESSAGES = 12
 MAX_MESSAGE_CHARS = 2_000
-REPLY_TEMPERATURE = 0.6
-MAX_REPLY_TOKENS = 260
-
-# The reply comes back as JSON: the spoken words plus the emotion they carry,
-# which drives the voice (emotion.py). One call, so no added latency.
-REPLY_SCHEMA = {
-    "name": "patient_reply",
-    "schema": {
-        "type": "object",
-        "properties": {
-            "text": {"type": "string"},
-            "emotion": {"type": "string", "enum": list(EMOTIONS)},
-            "intensity": {"type": "number"},
-        },
-        "required": ["text", "emotion", "intensity"],
-        "additionalProperties": False,
-    },
-}
+REPLY_TEMPERATURE = 0.45
+MAX_REPLY_TOKENS = 360
 
 
 class ConversationError(ValueError):
@@ -59,9 +50,29 @@ class PatientReply:
     source: str  # "api" | "cache" | "mock"
     latency_ms: int
     cost_usd: float
+    session_id: str
     emotion: str = "neutral"
     intensity: float = 0.0
     voice: dict[str, Any] | None = None  # D-ID provider for speak(), None = agent's own voice
+
+
+class StrictOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class DisclosureUpdate(StrictOutput):
+    fact_id: str
+    level: Literal["hint", "partial", "full"]
+
+
+class PatientTurnOutput(StrictOutput):
+    reply: str
+    disclosures: list[DisclosureUpdate]
+    emotion: Literal[
+        "neutral", "worried", "scared", "sad", "irritated",
+        "embarrassed", "relieved", "cheerful", "tired",
+    ]
+    intensity: float
 
 
 def _mint(text: str) -> AnonymizedText:
@@ -69,159 +80,260 @@ def _mint(text: str) -> AnonymizedText:
 
 
 def _sheet(sections: dict[str, Any]) -> str:
-    return "CASE SHEET\n" + json.dumps(sections, indent=1, ensure_ascii=False)
+    return "PATIENT ENGINE CONTEXT\n" + json.dumps(sections, indent=1, ensure_ascii=False)
 
 
-def _built_in_sheet(context: dict[str, Any], difficulty: str, global_rules: dict[str, Any]) -> str:
+DIFFICULTY_POLICIES = {
+    "easy": {
+        "broad_question": "Give the partial or full answer for relevant facts and volunteer one closely related detail. Use 2 to 4 natural sentences; a social acknowledgement alone is not an answer.",
+        "direct_question": "Give the full answer immediately, with one relevant clarification or reaction when available.",
+        "follow_up": "Give the full answer and remain open.",
+        "tone": "Cooperative and forthcoming, while still sounding like the persona.",
+    },
+    "medium": {
+        "broad_question": "Give the hint answer for a relevant fact in 2 to 3 natural sentences, including a clarification or reaction when appropriate. A social acknowledgement alone is not an answer.",
+        "direct_question": "Give the full answer to exactly what was asked, with one relevant clarification or reaction when available, without unrelated facts.",
+        "follow_up": "Give the full answer.",
+        "tone": "Natural and cooperative but do not volunteer unasked clinical details.",
+    },
+    "hard": {
+        "broad_question": "Minimise naturally but still state the relevant hint answer in 2 to 3 conversational sentences, including a guarded reaction when appropriate. Never stall with only a preface or acknowledgement.",
+        "direct_question": "For an unrevealed medium/high-sensitivity fact, give a guarded 2 to 3 sentence partial answer the first time. Low-sensitivity facts may be full.",
+        "follow_up": "After a genuine follow-up, explanation or empathetic acknowledgement, give the full answer.",
+        "tone": "Guarded, not obstructive. The student must always be able to make progress by following up.",
+    },
+}
+
+
+# Frequent clinical terms get deterministic lay replacements. Every case's own
+# jargon list is also blocked below, including terms not in this map.
+MEDICAL_REPLACEMENTS = {
+    "angina": "chest tightness",
+    "arrhythmia": "an irregular heartbeat",
+    "copd": "a long-term breathing problem",
+    "ct": "a scan",
+    "dyspnea": "shortness of breath",
+    "dyspnoea": "shortness of breath",
+    "ecg": "a heart tracing",
+    "edema": "swelling",
+    "haemoptysis": "coughing up blood",
+    "hemoptysis": "coughing up blood",
+    "hypertension": "high blood pressure",
+    "hypotension": "low blood pressure",
+    "myocardial infarction": "heart attack",
+    "neoplasm": "growth",
+    "productive cough": "cough that brings up phlegm",
+    "sputum": "phlegm",
+    "syncope": "fainting",
+    "tachycardia": "a racing heartbeat",
+}
+
+
+def _replace_term(text: str, term: str, replacement: str) -> str:
+    pattern = re.compile(rf"(?<!\w){re.escape(term)}(?!\w)", re.IGNORECASE)
+    return pattern.sub(replacement, text)
+
+
+def sanitize_medical_language(reply: str, case_terms: list[str]) -> str:
+    """Remove known medical terminology locally, without another model call."""
+    clean = reply.strip()
+    replacements = dict(MEDICAL_REPLACEMENTS)
+    for raw in case_terms:
+        term = raw.strip().lower()
+        if term:
+            replacements.setdefault(term, "that health problem")
+    for term in sorted(replacements, key=len, reverse=True):
+        clean = _replace_term(clean, term, replacements[term])
+    return clean
+
+
+def _fact_dialogue(fact: Any) -> dict[str, Any]:
+    hint = fact.surface_answer.strip()
+    partial = getattr(fact, "partial_answer", "").strip() or hint
+    # Version-1 cases have no prepared full speech. Preserve their information
+    # by falling back to the truth; the prompt and terminology guard translate it.
+    full = getattr(fact, "full_answer", "").strip() or fact.fact
+    return {
+        "id": fact.id,
+        "topic": fact.category,
+        "clinical_truth_do_not_quote": fact.fact,
+        "hint_answer": hint,
+        "partial_answer": partial,
+        "full_answer": full,
+        "sensitivity": getattr(fact, "sensitivity", "medium"),
+        "full_when": fact.reveal_when,
+    }
+
+
+def _uploaded_material(case_file: Any) -> tuple[dict[str, Any], set[str], list[str], str]:
+    content = case_file.case
+    persona = content.persona
+    facts = [_fact_dialogue(fact) for fact in content.facts]
+    difficulty = case_file.difficulty or "medium"
+    patient = {
+        "name": persona.name,
+        "age_band": content.demographics.age_band,
+        "sex": content.demographics.sex,
+        "personality": persona.personality,
+        "speaking_style": persona.speaking_style,
+        "life_story": persona.life_story,
+        "baseline_emotion": persona.emotional_state,
+        "what_you_came_in_with": persona.opening_line,
+    }
+    if case_file.temperament:
+        patient["temperament"] = sheet_section(case_file.temperament)
+    return ({
+        "patient": patient,
+        "dialogue_facts": facts,
+        "explicit_denials": content.denials,
+        "unknown_information_rule": "If it is not a fact or explicit denial, do not invent a firm yes or no. Say you have not noticed, do not know, or are unsure, whichever a real patient could naturally know.",
+        "forbidden_medical_terms": content.jargon,
+    }, {fact["id"] for fact in facts}, list(content.jargon), difficulty)
+
+
+def _built_in_material(context: dict[str, Any], difficulty: str) -> tuple[dict[str, Any], set[str], list[str], str]:
     case, persona = context["case"], context["persona"]
     answers = persona.get("answers", {})
     facts = []
     for fact in case["facts"]:
         answer = answers.get(fact["id"], {})
+        hint = answer.get("vague") or "I'm not sure how to describe it."
+        full = answer.get("full") or hint
         facts.append({
             "id": fact["id"],
             "topic": fact["topic"],
-            "truth": fact["truth"],
-            "vague_answer": answer.get("vague"),
-            "full_answer": answer.get("full"),
-            "full_when_asked_like": fact.get("unlock_examples", []),
+            "clinical_truth_do_not_quote": fact["truth"],
+            "hint_answer": hint,
+            "partial_answer": hint,
+            "full_answer": full,
+            "sensitivity": "medium",
+            "full_when": fact.get("unlock_examples", []),
         })
-    hard = persona.get("hard", {})
-    case_difficulty = case.get("difficulty", {})
-    return _sheet({
-        "you": {
+    jargon = list(case.get("jargon", []))
+    return ({
+        "patient": {
             "name": persona["name"],
             "age": case["demographics"]["age"],
             "sex": case["demographics"]["sex"],
             "personality": persona.get("personality"),
+            "speaking_style": persona.get("voice_direction"),
             "life_story": persona.get("life_story"),
-            "mood_today": persona.get("emotion"),
-            "how_you_sound": persona.get("voice_direction"),
-            "questions_you_may_ask": persona.get("own_questions", []),
+            "baseline_emotion": persona.get("emotion"),
+            "what_you_came_in_with": persona["opening_line"],
         },
-        "what_you_came_in_with": persona["opening_line"],
-        "facts": facts,
-        "things_you_do_not_have": [d["topic"] for d in case.get("denials", [])],
-        "words_you_never_use": case.get("jargon", []),
-        "difficulty": {
-            "level": difficulty,
-            "rules": global_rules.get("difficulty", {}).get(difficulty),
-            "easy_volunteer": case_difficulty.get("easy_volunteer", []) if difficulty == "easy" else [],
-            "hard_guarded": case_difficulty.get("hard_guarded", []) if difficulty == "hard" else [],
-            "deflections": hard.get("deflections", {}) if difficulty == "hard" else {},
-            "emotional_trigger": hard.get("emotional_trigger") if difficulty == "hard" else None,
-            "emotional_reaction": hard.get("emotional_reaction") if difficulty == "hard" else None,
-            "calms_down_when": hard.get("calms_down_when") if difficulty == "hard" else None,
-        },
-    })
-
-
-UPLOADED_DIFFICULTY_RULES = {
-    "easy": "Any question that touches a topic gets the full answer, even if it is broad.",
-    "medium": "Broad questions get the vague answer; direct, specific questions get the full answer.",
-    "hard": "Be guarded. The first direct question about a sensitive topic gets a short, evasive answer; "
-    "give the full answer after a follow-up or when the student acknowledges your feelings or explains "
-    "why they are asking. Once you have said something in full, do not hold it back again.",
-}
-
-
-def _uploaded_sheet(case_file) -> str:
-    content = case_file.case
-    persona = content.persona
-    facts = [
-        {"id": f.id, "topic": f.category, "truth": f.fact, "vague_answer": f.surface_answer, "full_when": f.reveal_when}
-        for f in content.facts
-    ]
-    difficulty = case_file.difficulty or "medium"
-    return _sheet({
-        "you": {
-            "name": persona.name,
-            "age_band": content.demographics.age_band,
-            "sex": content.demographics.sex,
-            "personality": persona.personality,
-            "speaking_style": persona.speaking_style,
-            "life_story": persona.life_story,
-            "mood_today": persona.emotional_state,
-            **({"temperament": sheet_section(case_file.temperament)} if case_file.temperament else {}),
-        },
-        "what_you_came_in_with": persona.opening_line,
-        "facts": facts,
-        "things_you_do_not_have": content.denials,
-        "words_you_never_use": content.jargon,
-        "difficulty": {"level": difficulty, "rules": UPLOADED_DIFFICULTY_RULES[difficulty]},
-    })
+        "dialogue_facts": facts,
+        "explicit_denials": [item["topic"] for item in case.get("denials", [])],
+        "unknown_information_rule": "If it is not a fact or explicit denial, do not invent a firm yes or no. Say you have not noticed, do not know, or are unsure.",
+        "forbidden_medical_terms": jargon,
+    }, {fact["id"] for fact in facts}, jargon, difficulty)
 
 
 class PatientConversation:
-    def __init__(self, cases: CaseRepository):
+    def __init__(self, cases: CaseRepository, states: InterviewStateStore | None = None):
         self._cases = cases
+        self._states = states or InterviewStateStore()
         self._system = SystemPrompt.load("patient_conversation")
 
-    def case_sheet(self, scenario_id: str) -> str | None:
+    def _material(self, scenario_id: str) -> tuple[dict[str, Any], set[str], list[str], str] | None:
         scenario = self._cases.get_scenario(scenario_id)
         if scenario is None:
             return None
         if scenario["uploaded"]:
             case_file = self._cases.uploads.get(scenario["caseId"])
-            return _uploaded_sheet(case_file) if case_file else None
+            return _uploaded_material(case_file) if case_file else None
         context = self._cases.get_patient_context(scenario_id)
-        if context is None:
+        return _built_in_material(context, scenario["difficulty"]) if context else None
+
+    def case_sheet(self, scenario_id: str) -> str | None:
+        """Compatibility/debug view without per-session state."""
+        material = self._material(scenario_id)
+        if material is None:
             return None
-        return _built_in_sheet(context, scenario["difficulty"], self._cases.global_rules)
+        case, _, _, difficulty = material
+        return _sheet({**case, "difficulty": {"level": difficulty, **DIFFICULTY_POLICIES[difficulty]}})
 
     def max_intensity(self, scenario_id: str) -> float | None:
         """The temperament's intensity cap (a calm patient never shouts), or None."""
         scenario = self._cases.get_scenario(scenario_id)
-        p = preset(scenario.get("temperament")) if scenario else None
-        return p.max_intensity if p else None
+        temperament = preset(scenario.get("temperament")) if scenario else None
+        return temperament.max_intensity if temperament else None
 
-    def reply(self, scenario_id: str, history: list[Turn], message: str) -> PatientReply:
-        sheet = self.case_sheet(scenario_id)
-        if sheet is None:
+    def reply(
+        self,
+        scenario_id: str,
+        history: list[Turn],
+        message: str,
+        session_id: str | None = None,
+    ) -> PatientReply:
+        material = self._material(scenario_id)
+        if material is None:
             raise KeyError(scenario_id)
-        # The student speaks first (a real consultation starts with the doctor's greeting);
-        # the opening line is in the case sheet as what the patient came in with.
+        case, fact_ids, jargon, difficulty = material
+        state = self._states.get_or_create(session_id, scenario_id, difficulty)
+        context = _sheet({
+            **case,
+            "difficulty": {"level": difficulty, **DIFFICULTY_POLICIES[difficulty]},
+            "session_state": state.public_context(),
+            "response_contract": {
+                "reply": "Natural spoken patient response, usually 2-4 short sentences for a health question, with no medical terminology.",
+                "disclosures": "Only facts actually communicated in this reply, with their new hint/partial/full level.",
+                "emotion": "The voice emotion for this reply.",
+                "intensity": "A number from 0 to 1 describing how strongly the emotion is expressed.",
+            },
+        })
+
+        # The student speaks first. The patient's reason for attending is in the
+        # context and is disclosed in response to the greeting or first question.
         turns = list(history[-MAX_HISTORY_MESSAGES:])
         turns.append(Turn("user", message))
-        messages = [ChatMessage(role=t.role, content=_mint(t.content)) for t in turns]  # type: ignore[arg-type]
+        messages = [ChatMessage(role=turn.role, content=_mint(turn.content)) for turn in turns]  # type: ignore[arg-type]
 
         result = chat(ChatRequest(
-            purpose="interview.reply",
+            purpose="interview.reply.v2",
             model=load_openai_settings().model_fast,
             system=self._system,
-            context=_mint(sheet),
+            context=_mint(context),
             messages=messages,
             temperature=REPLY_TEMPERATURE,
+            json_schema={"name": "patient_turn", "schema": strict_json_schema(PatientTurnOutput)},
             max_output_tokens=MAX_REPLY_TOKENS,
-            json_schema=REPLY_SCHEMA,
         ))
-        text, emotion, intensity = parse_reply(result.text)
+        try:
+            output = PatientTurnOutput.model_validate_json(result.text)
+        except ValidationError as error:
+            message = error.errors()[0]["msg"] if error.errors() else "invalid JSON"
+            raise OpenAICallError(f"The patient returned an invalid structured response: {message}") from error
+
+        self._states.apply(
+            state.id,
+            fact_ids,
+            [(item.fact_id, item.level) for item in output.disclosures],
+            output.emotion,
+        )
+        reply = sanitize_medical_language(output.reply, jargon)
+        if not reply:
+            reply = "I'm sorry, I'm not quite sure how to answer that."
+
+        emotion, intensity = normalise(output.emotion, output.intensity)
         cap = self.max_intensity(scenario_id)
         if cap is not None:
             intensity = min(intensity, cap)
         avatar = self._cases.avatars.get(scenario_id)
         return PatientReply(
-            text=text, model=result.model, source=result.source,
-            latency_ms=result.latency_ms, cost_usd=result.cost_usd,
-            emotion=emotion, intensity=intensity,
+            text=reply,
+            model=result.model,
+            source=result.source,
+            latency_ms=result.latency_ms,
+            cost_usd=result.cost_usd,
+            session_id=state.id,
+            emotion=emotion,
+            intensity=intensity,
             voice=voice_delivery(tts_voice(avatar), emotion, intensity),
         )
 
 
-def parse_reply(raw: str) -> tuple[str, str, float]:
-    """(text, emotion, intensity) from the model's JSON. Plain text counts as a neutral reply."""
-    try:
-        data = json.loads(raw)
-    except json.JSONDecodeError:
-        data = None
-    if not isinstance(data, dict) or not isinstance(data.get("text"), str):
-        return raw.strip(), "neutral", 0.0
-    emotion, intensity = normalise(data.get("emotion"), data.get("intensity"))
-    return data["text"].strip(), emotion, intensity
-
-
 def parse_history(raw: Any) -> list[Turn]:
-    """Validate the browser's conversation history: [{"role": "user"|"assistant", "content": str}, ...]."""
+    """Validate recent browser history: [{"role": "user"|"assistant", "content": str}, ...]."""
     if raw is None:
         return []
     if not isinstance(raw, list):

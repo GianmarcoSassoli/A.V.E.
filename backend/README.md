@@ -123,13 +123,13 @@ All under `/api/v1`.
 | `GET /health` | Health check |
 | `GET /cases` | Student-visible cases with their avatar (or `null`). No facts, answers, diagnoses or test data. |
 | `GET /cases/:scenario_id` | One student-visible case |
-| `POST /respond` | `{"scenario_id", "message", "history": [{"role": "user"\|"assistant", "content"}]}` → patient reply + timing (`meta.llm_ms`, `meta.server_ms`) |
+| `POST /respond` | `{"scenario_id", "message", "history", "interview_session_id"?}` → structured patient-engine reply, opaque session id and timing. Send the returned session id on later turns so disclosure state is preserved. |
 | `POST /feedback` | `{"scenario_id", "turns": [{"role": "student"\|"patient", "text"}]}` (opening line included) → `{"data": report}`: total and area scores, facts covered (with the patient's words) and missed (topic + suggested question only), communication and structure ratings, strengths, tips with verified quotes, timing in `meta`. 400 if the student asked nothing. |
 | `POST /authoring/avatars/<scenario_id>` | Create the case's D-ID agent if it has none |
 | `POST /cases/uploads` | Multipart `file` (PDF/.txt, max 15 MB). Streams NDJSON: `{"type":"step","step":…}` then `{"type":"done","caseId":…}` or `{"type":"error","message":…}` |
 | `GET /authoring/cases?status=pending` | Uploaded cases (id, title, status, level) |
 | `GET /authoring/cases/:id` | Full uploaded case file, anonymization report and anonymized text, for the teacher |
-| `PUT /authoring/cases/:id` | `{"content": "<case JSON>", "difficulty", "approve"}`: validate, save, approve |
+| `PUT /authoring/cases/:id` | `{"markdown": "<editable case document>", "difficulty", "approve"}`: validate, save and publish. The older `content` JSON field remains supported. |
 
 `/authoring/*` returns full case data and has no login (out of scope for the hackathon). Never link it from student pages.
 
@@ -138,14 +138,15 @@ All under `/api/v1`.
 | Path | What it does |
 | --- | --- |
 | `ave_engine/api.py` | REST endpoints |
-| `ave_engine/cases.py` | Case catalogue (built-in + approved uploads) |
-| `ave_engine/conversation.py` | Live interview: OpenAI patient replies from the case sheet |
+| `ave_engine/cases.py` | Student catalogue of published uploads; source-controlled seed cases can be enabled explicitly for tests |
+| `ave_engine/conversation.py` | Live interview: one structured fast-model call per turn, difficulty policy and local terminology guard |
+| `ave_engine/interview_state.py` | One-hour in-memory disclosure and emotion state for active interviews |
 | `ave_engine/feedback.py` | Feedback coach: one classification call, deterministic scoring, quote checks |
 | `ave_engine/avatars.py` | One D-ID agent per case (create, store, CLI) |
 | `ave_engine/llm/` | The only OpenAI client: config, budget guard, cache, retries, usage log, prices, `AnonymizedText` |
 | `ave_engine/pipeline/` | Record → case pipeline: anonymizer, schema, OpenAI steps, case store, CLI |
 | `ave_engine/prompts/` | System prompts (pipeline, patient conversation, feedback coach) |
-| `tests/` | Feedback coach tests and fixtures |
+| `tests/` | Patient-engine state/terminology tests plus feedback coach tests and fixtures |
 | `scripts/setup.sh` | Creates `.venv` and installs everything |
 
 ## Tests

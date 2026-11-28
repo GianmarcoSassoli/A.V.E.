@@ -14,6 +14,7 @@ import unittest
 # Before any ave_engine import: mock mode, and keep mock calls out of the real usage log.
 _TMP = tempfile.mkdtemp(prefix="ave-feedback-test-")
 os.environ["OPENAI_MOCK"] = "1"
+os.environ["AVE_INCLUDE_SEED_CASES"] = "1"
 os.environ["OPENAI_USAGE_LOG"] = str(Path(_TMP) / "usage.jsonl")
 os.environ["OPENAI_CACHE_DIR"] = str(Path(_TMP) / "cache")
 os.environ["AVE_SESSIONS_DIR"] = str(Path(_TMP) / "sessions")

@@ -123,7 +123,8 @@ export function CaseReview({ caseId, initialMarkdown, initialDifficulty, initial
             Category: chief complaint, present illness, past medical history, medications, allergies, family history,
             habits or social history. Source: record or generated.
           </li>
-          <li>Vague answer is what the patient says to a vague question; Reveals fully when is the question that gets the full fact.</li>
+          <li>Hint answer is deliberately vague, Partial answer reveals some detail, and Full spoken answer contains the complete fact in everyday patient language.</li>
+          <li>Sensitivity must be low, medium or high. It controls how guarded a hard patient is about that fact.</li>
           <li>Under Denies, Words the patient never uses and Findings, write one item per <code>-</code> line.</li>
         </ul>
       </details>

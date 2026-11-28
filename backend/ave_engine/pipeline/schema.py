@@ -12,6 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 Difficulty = Literal["easy", "medium", "hard"]
 Temperament = Literal["calm", "anxious", "angry", "sad", "dismissive"]  # see ave_engine/temperaments.py
 DIFFICULTIES: tuple[str, ...] = ("easy", "medium", "hard")
+Sensitivity = Literal["low", "medium", "high"]
+DisclosureLevel = Literal["hint", "partial", "full"]
 FactCategory = Literal[
     "chief_complaint",
     "present_illness",
@@ -33,10 +35,21 @@ class Fact(Strict):
     category: FactCategory
     fact: str = Field(description="The clinical truth, concise, in English, may use medical terms.")
     surface_answer: str = Field(
-        description="What the patient says when the question is vague: first person, lay English, "
-        "no medical terms, vaguer than the fact."
+        description="A genuine hint for a broad question: first person, lay English, and must not reveal the full fact."
     )
-    reveal_when: str = Field(description="The kind of question that makes the patient give the full fact.")
+    partial_answer: str = Field(
+        default="",
+        description="A guarded but useful lay answer that reveals part, but not all, of the clinical truth."
+    )
+    full_answer: str = Field(
+        default="",
+        description="The complete clinical truth as this patient would say it aloud in plain, first-person English."
+    )
+    sensitivity: Sensitivity = Field(
+        default="medium",
+        description="How reluctant a guarded patient is to discuss this fact."
+    )
+    reveal_when: str = Field(description="The kind of direct or follow-up question that makes the patient give the full fact.")
     source: Literal["record", "generated"]
 
 
@@ -109,6 +122,13 @@ class CaseContent(Extraction):
             for key in ("fact", "surface_answer", "reveal_when"):
                 if not getattr(fact, key).strip():
                     problems.append(f"facts.{index}.{key}: must not be empty")
+            # Version-1 case files did not store prepared partial/full speech.
+            # Empty values remain valid so old approved cases keep loading; the
+            # conversation engine derives safe fallbacks from the existing fields.
+            for key in ("partial_answer", "full_answer"):
+                value = getattr(fact, key)
+                if value and not value.strip():
+                    problems.append(f"facts.{index}.{key}: must not be whitespace")
         for key in ("name", "opening_line"):
             if not getattr(self.persona, key).strip():
                 problems.append(f"persona.{key}: must not be empty")
@@ -124,7 +144,7 @@ class CaseSource(Strict):
 
 
 class CaseFile(Strict):
-    schema_version: Literal["ave-upload-1"] = "ave-upload-1"
+    schema_version: Literal["ave-upload-1", "ave-upload-2"] = "ave-upload-2"
     case_id: str
     status: Literal["pending", "approved"]
     created_at: str

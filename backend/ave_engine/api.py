@@ -81,7 +81,13 @@ def respond():
 
     try:
         history = parse_history(payload.get("history"))
-        result = conversation.reply(scenario_id.strip(), history, message.strip())
+        raw_session_id = payload.get("interview_session_id")
+        if raw_session_id is not None and not isinstance(raw_session_id, str):
+            raise ConversationError("interview_session_id must be a string.")
+        result = conversation.reply(
+            scenario_id.strip(), history, message.strip(),
+            session_id=raw_session_id.strip() if isinstance(raw_session_id, str) else None,
+        )
     except ConversationError as error:
         return error_response(str(error), 400)
     except KeyError:
@@ -94,6 +100,7 @@ def respond():
     return jsonify(
         {
             "scenario_id": scenario_id.strip(),
+            "interview_session_id": result.session_id,
             "response": result.text,
             "emotion": {"label": result.emotion, "intensity": result.intensity},
             "voice": result.voice,
