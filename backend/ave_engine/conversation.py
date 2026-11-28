@@ -13,14 +13,33 @@ from dataclasses import dataclass
 import json
 from typing import Any
 
+from .avatars import tts_voice
 from .cases import CaseRepository
+from .emotion import EMOTIONS, normalise, voice_delivery
+from .temperaments import preset, sheet_section
 from .llm import ChatMessage, ChatRequest, SystemPrompt, chat, load_openai_settings
 from .llm.safe_input import CONVERSATION_MINT, AnonymizedText
 
 MAX_HISTORY_MESSAGES = 60
 MAX_MESSAGE_CHARS = 2_000
 REPLY_TEMPERATURE = 0.6
-MAX_REPLY_TOKENS = 220
+MAX_REPLY_TOKENS = 260
+
+# The reply comes back as JSON: the spoken words plus the emotion they carry,
+# which drives the voice (emotion.py). One call, so no added latency.
+REPLY_SCHEMA = {
+    "name": "patient_reply",
+    "schema": {
+        "type": "object",
+        "properties": {
+            "text": {"type": "string"},
+            "emotion": {"type": "string", "enum": list(EMOTIONS)},
+            "intensity": {"type": "number"},
+        },
+        "required": ["text", "emotion", "intensity"],
+        "additionalProperties": False,
+    },
+}
 
 
 class ConversationError(ValueError):
@@ -40,6 +59,9 @@ class PatientReply:
     source: str  # "api" | "cache" | "mock"
     latency_ms: int
     cost_usd: float
+    emotion: str = "neutral"
+    intensity: float = 0.0
+    voice: dict[str, Any] | None = None  # D-ID provider for speak(), None = agent's own voice
 
 
 def _mint(text: str) -> AnonymizedText:
@@ -120,6 +142,7 @@ def _uploaded_sheet(case_file) -> str:
             "speaking_style": persona.speaking_style,
             "life_story": persona.life_story,
             "mood_today": persona.emotional_state,
+            **({"temperament": sheet_section(case_file.temperament)} if case_file.temperament else {}),
         },
         "your_opening_line_already_said": persona.opening_line,
         "facts": facts,
@@ -146,6 +169,12 @@ class PatientConversation:
             return None
         return _built_in_sheet(context, scenario["difficulty"], self._cases.global_rules)
 
+    def max_intensity(self, scenario_id: str) -> float | None:
+        """The temperament's intensity cap (a calm patient never shouts), or None."""
+        scenario = self._cases.get_scenario(scenario_id)
+        p = preset(scenario.get("temperament")) if scenario else None
+        return p.max_intensity if p else None
+
     def opening_line(self, scenario_id: str) -> str | None:
         scenario = self._cases.get_scenario(scenario_id)
         return scenario.get("openingLine") if scenario else None
@@ -169,11 +198,31 @@ class PatientConversation:
             messages=messages,
             temperature=REPLY_TEMPERATURE,
             max_output_tokens=MAX_REPLY_TOKENS,
+            json_schema=REPLY_SCHEMA,
         ))
+        text, emotion, intensity = parse_reply(result.text)
+        cap = self.max_intensity(scenario_id)
+        if cap is not None:
+            intensity = min(intensity, cap)
+        avatar = self._cases.avatars.get(scenario_id)
         return PatientReply(
-            text=result.text.strip(), model=result.model, source=result.source,
+            text=text, model=result.model, source=result.source,
             latency_ms=result.latency_ms, cost_usd=result.cost_usd,
+            emotion=emotion, intensity=intensity,
+            voice=voice_delivery(tts_voice(avatar), emotion, intensity),
         )
+
+
+def parse_reply(raw: str) -> tuple[str, str, float]:
+    """(text, emotion, intensity) from the model's JSON. Plain text counts as a neutral reply."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict) or not isinstance(data.get("text"), str):
+        return raw.strip(), "neutral", 0.0
+    emotion, intensity = normalise(data.get("emotion"), data.get("intensity"))
+    return data["text"].strip(), emotion, intensity
 
 
 def parse_history(raw: Any) -> list[Turn]:

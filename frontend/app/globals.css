@@ -1397,3 +1397,21 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Temperament picker on the teacher review (same shape as the difficulty picker) */
+.review-temperament {
+  margin-bottom: 22px;
+}
+
+.review-temperament .level-picker {
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.temperament {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #eef1f7;
+  color: #33415c;
+}

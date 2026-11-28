@@ -16,6 +16,13 @@ CLI (from backend/):
     .venv/bin/python -m ave_engine.avatars --list       # show saved avatars
     .venv/bin/python -m ave_engine.avatars --presenters # list D-ID stock presenters
     .venv/bin/python -m ave_engine.avatars --fix-embed  # make saved agents usable from the browser
+    .venv/bin/python -m ave_engine.avatars --voices elevenlabs              # list D-ID's ElevenLabs voices
+    .venv/bin/python -m ave_engine.avatars --set-voice CASE elevenlabs ID   # speak a case with another voice
+    .venv/bin/python -m ave_engine.avatars --set-voice CASE microsoft       # back to the agent's own voice
+
+A case's voice override is saved as "tts" in avatars.json. speak() sends it with
+every line (emotion.py), so the agent itself keeps its Microsoft voice. A case's
+temperament (temperaments.py) sets it too, unless a voice was set by hand.
 """
 
 from __future__ import annotations
@@ -32,6 +39,7 @@ from typing import Any
 
 import httpx
 
+from .emotion import voice_delivery
 from .llm.config import BACKEND_DIR
 
 DID_API_BASE = "https://api.d-id.com"
@@ -91,12 +99,58 @@ class AvatarStore:
             self.path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
             self.path.chmod(0o600)
 
-    def public(self, scenario_id: str) -> dict[str, str] | None:
-        """What the browser may see: the agent id and its domain-restricted client key."""
+    def public(self, scenario_id: str) -> dict[str, Any] | None:
+        """What the browser may see: the agent id, its domain-restricted client key, and the
+        calm voice for lines spoken without an emotion (the opening line), or None."""
         avatar = self.get(scenario_id)
         if not avatar:
             return None
-        return {"agentId": avatar["agent_id"], "clientKey": avatar["client_key"]}
+        return {
+            "agentId": avatar["agent_id"],
+            "clientKey": avatar["client_key"],
+            "voice": voice_delivery(tts_voice(avatar), "neutral", 0.0),
+        }
+
+
+def tts_voice(avatar: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The voice a case speaks with: its "tts" override, else the agent's Microsoft voice."""
+    if not avatar:
+        return None
+    tts = avatar.get("tts")
+    if isinstance(tts, dict) and tts.get("voice_id"):
+        voice = {"provider": tts.get("provider", "microsoft"), "voice_id": tts["voice_id"]}
+        if isinstance(tts.get("stability"), (int, float)):
+            voice["stability"] = float(tts["stability"])
+        return voice
+    if avatar.get("voice_id"):
+        return {"provider": "microsoft", "voice_id": avatar["voice_id"]}
+    return None
+
+
+def apply_temperament_voice(store: AvatarStore, scenario_id: str, temperament: str | None, sex: str | None) -> None:
+    """Give a case the voice of its temperament. A voice set by hand (--set-voice) is kept;
+    with no temperament, a temperament voice is removed again (back to the agent's own)."""
+    from .temperaments import voice_for
+
+    avatar = store.get(scenario_id)
+    if not avatar:
+        return
+    current = avatar.get("tts")
+    if isinstance(current, dict) and current.get("source") != "temperament":
+        return
+    voice = voice_for(temperament, sex)
+    if voice == current:
+        return
+    if voice:
+        avatar["tts"] = voice
+    else:
+        avatar.pop("tts", None)
+    store.save(scenario_id, avatar)
+
+
+def list_voices(provider: str) -> list[dict[str, Any]]:
+    voices = _request("GET", "/tts/voices", params={"provider": provider})
+    return voices if isinstance(voices, list) else []
 
 
 # ---------------------------------------------------------------------------
@@ -309,9 +363,31 @@ def main() -> None:
     parser.add_argument("--list", action="store_true", help="show saved avatars")
     parser.add_argument("--presenters", action="store_true", help="list D-ID stock presenters")
     parser.add_argument("--fix-embed", action="store_true", help="turn on embed for every saved agent")
+    parser.add_argument("--voices", metavar="PROVIDER", help="list D-ID's voices of a provider, e.g. elevenlabs")
+    parser.add_argument("--set-voice", nargs="+", metavar=("CASE", "PROVIDER"),
+                        help="CASE elevenlabs VOICE_ID, or CASE microsoft to use the agent's own voice")
     args = parser.parse_args()
 
     store = AvatarStore()
+    if args.voices:
+        for voice in list_voices(args.voices):
+            print(f"{voice.get('id')}  {voice.get('gender') or '-'}  {voice.get('name')}")
+        return
+    if args.set_voice:
+        scenario_id, provider, *rest = args.set_voice + [""] * (2 - len(args.set_voice))
+        avatar = store.get(scenario_id)
+        if not avatar:
+            parser.error(f"{scenario_id} has no avatar; see --list.")
+        if provider == "microsoft":
+            avatar.pop("tts", None)
+        elif provider == "elevenlabs" and rest and rest[0]:
+            avatar["tts"] = {"provider": "elevenlabs", "voice_id": rest[0], "source": "manual"}
+        else:
+            parser.error("use: --set-voice CASE elevenlabs VOICE_ID, or --set-voice CASE microsoft")
+        store.save(scenario_id, avatar)
+        print(f"{scenario_id} speaks with {tts_voice(avatar)}")
+        return
+
     if args.fix_embed:
         for scenario_id, avatar in store.all().items():
             try:
@@ -322,7 +398,8 @@ def main() -> None:
         return
     if args.list:
         for scenario_id, avatar in store.all().items():
-            print(f"{scenario_id}: agent {avatar['agent_id']}, presenter {avatar.get('presenter_name') or avatar['presenter_id']}, voice {avatar['voice_id']}")
+            tts = tts_voice(avatar) or {}
+            print(f"{scenario_id}: agent {avatar['agent_id']}, presenter {avatar.get('presenter_name') or avatar['presenter_id']}, voice {tts.get('provider')} {tts.get('voice_id')}")
         return
     if args.presenters:
         for p in list_presenters():

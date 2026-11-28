@@ -10,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 Difficulty = Literal["easy", "medium", "hard"]
+Temperament = Literal["calm", "anxious", "angry", "sad", "dismissive"]  # see ave_engine/temperaments.py
 DIFFICULTIES: tuple[str, ...] = ("easy", "medium", "hard")
 FactCategory = Literal[
     "chief_complaint",
@@ -129,6 +130,8 @@ class CaseFile(Strict):
     created_at: str
     approved_at: str | None
     difficulty: Difficulty | None
+    # Teacher-picked preset (ave_engine/temperaments.py); None plays the persona as written.
+    temperament: Temperament | None = None
     source: CaseSource
     case: CaseContent
 

@@ -5,7 +5,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .avatars import AvatarStore
+from .avatars import AvatarStore, tts_voice
+from .emotion import voice_delivery
+from .temperaments import preset
 from .pipeline.store import CaseStore
 
 DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.json"
@@ -42,6 +44,12 @@ class CaseRepository:
         scenarios = deepcopy(self._scenarios) + self._uploaded_scenarios()
         for scenario in scenarios:
             scenario["avatar"] = self.avatars.public(scenario["id"])
+            # The opening line already carries the temperament's starting mood.
+            p = preset(scenario.get("temperament"))
+            if scenario["avatar"] and p:
+                scenario["avatar"]["voice"] = voice_delivery(
+                    tts_voice(self.avatars.get(scenario["id"])), p.start_emotion, p.start_intensity,
+                )
         return scenarios
 
     def get_scenario(self, scenario_id: str) -> dict[str, Any] | None:
@@ -73,6 +81,7 @@ class CaseRepository:
                     "task": content.student_task,
                     "openingLine": content.persona.opening_line,
                     "uploaded": True,
+                    "temperament": case_file.temperament,
                 }
             )
         return scenarios

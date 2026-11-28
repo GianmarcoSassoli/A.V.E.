@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 import { DIFFICULTY_LABEL, type Difficulty } from "@/lib/difficulty";
+import { TEMPERAMENTS, TEMPERAMENT_HINT, TEMPERAMENT_LABEL, type Temperament } from "@/lib/temperament";
 
 const LEVELS: Difficulty[] = ["easy", "medium", "hard"];
 
@@ -11,14 +12,16 @@ type Props = {
   caseId: string;
   initialJson: string;
   initialDifficulty: Difficulty | null;
+  initialTemperament: Temperament | null;
   suggested: { level: Difficulty; reason: string };
   status: "pending" | "approved";
 };
 
-export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, status }: Props) {
+export function CaseReview({ caseId, initialJson, initialDifficulty, initialTemperament, suggested, status }: Props) {
   const router = useRouter();
   const [json, setJson] = useState(initialJson);
   const [difficulty, setDifficulty] = useState<Difficulty | null>(initialDifficulty);
+  const [temperament, setTemperament] = useState<Temperament | null>(initialTemperament);
   const [errors, setErrors] = useState<string[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -38,7 +41,7 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
       const response = await fetch(`${PUBLIC_BACKEND_URL}/api/v1/authoring/cases/${encodeURIComponent(caseId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: json, difficulty, approve }),
+        body: JSON.stringify({ content: json, difficulty, temperament, approve }),
       });
       // A non-JSON reply (e.g. Flask's HTML 413 page) is a server error, not a network one.
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; errors?: string[]; avatarError?: string | null };
@@ -85,6 +88,27 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
               onClick={() => setDifficulty(level)}
             >
               {DIFFICULTY_LABEL[level]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="review-temperament">
+        <span className="section-kicker">Temperament</span>
+        <p className="review-suggestion">
+          {TEMPERAMENT_HINT[temperament ?? "none"]} It also picks a matching voice when you save.
+        </p>
+        <div className="level-picker" role="radiogroup" aria-label="Temperament">
+          {([null, ...TEMPERAMENTS] as (Temperament | null)[]).map((option) => (
+            <button
+              key={option ?? "none"}
+              type="button"
+              role="radio"
+              aria-checked={temperament === option}
+              className={`temperament level-option ${temperament === option ? "selected" : ""}`}
+              onClick={() => setTemperament(option)}
+            >
+              {option ? TEMPERAMENT_LABEL[option] : "As written"}
             </button>
           ))}
         </div>

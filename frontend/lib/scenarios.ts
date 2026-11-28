@@ -1,3 +1,4 @@
+import type { TtsProvider } from "@d-id/client-sdk";
 import type { Difficulty } from "@/lib/difficulty";
 import { backendGet } from "@/lib/backend";
 
@@ -17,7 +18,12 @@ export type Scenario = {
   openingLine: string;
   uploaded: boolean;
   /** This case's own D-ID agent (face + voice), or null: the interview then runs text-only. */
-  avatar: { agentId: string; clientKey: string } | null;
+  avatar: {
+    agentId: string;
+    clientKey: string;
+    /** D-ID voice for lines without an emotion (the opening line), or null for the agent's own. */
+    voice?: TtsProvider | null;
+  } | null;
 };
 
 export type PendingCase = { id: string; title: string; createdAt: string };

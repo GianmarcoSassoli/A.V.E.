@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { AgentManager } from "@d-id/client-sdk";
+import type { AgentManager, TtsProvider } from "@d-id/client-sdk";
 import { getSttEngine, type SttEngine } from "@/lib/stt";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import { PUBLIC_BACKEND_URL } from "@/lib/backend";
@@ -14,9 +14,14 @@ type Activity = "idle" | "listening" | "thinking" | "talking";
 type ChatMessage = { id: string; role: "user" | "assistant"; content: string; opening?: boolean };
 /** Per-turn timing, kept visible during the demo (MVP 10). */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
+/** The emotion the backend gave the last reply; shown next to the latency while we tune it. */
+type Emotion = { label: string; intensity: number };
 
 type RespondResult = {
   response?: string;
+  emotion?: Emotion;
+  /** How D-ID should voice this reply (style, rate, pitch), or null for the agent's own voice. */
+  voice?: TtsProvider | null;
   meta?: { llm_ms: number; server_ms: number; source: string };
   error?: { message: string };
 };
@@ -47,6 +52,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [transcript, setTranscript] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [latency, setLatency] = useState<TurnLatency | null>(null);
+  const [emotion, setEmotion] = useState<Emotion | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -192,15 +198,26 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     };
   }, [avatar, createManager]);
 
-  /** Make the avatar say `line`. Without an avatar the reply is shown as text only. */
-  const speak = useCallback(async (line: string) => {
+  /** Make the avatar say `line`, in the emotional `voice` when given. Without an avatar
+   * the reply is shown as text only. */
+  const speak = useCallback(async (line: string, voice?: TtsProvider | null) => {
     const manager = managerRef.current;
     if (!avatar || !manager) {
       setActivity("idle");
       return;
     }
     setActivity("thinking");
-    await manager.speak({ type: "text", input: line });
+    if (!voice) {
+      await manager.speak({ type: "text", input: line });
+      return;
+    }
+    try {
+      await manager.speak({ type: "text", input: line, provider: voice });
+    } catch (caught) {
+      // A style or voice D-ID rejects must not silence the patient: say it plainly.
+      console.warn("D-ID rejected the emotional voice, speaking plainly instead.", voice, caught);
+      await manager.speak({ type: "text", input: line });
+    }
   }, [avatar]);
 
   const connect = useCallback(async () => {
@@ -219,7 +236,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       // The patient opens the consultation with the case's opening line.
       if (messagesRef.current.length === 0 && scenario.openingLine) {
         pushMessage({ id: nextId(), role: "assistant", content: scenario.openingLine, opening: true });
-        await speak(scenario.openingLine);
+        await speak(scenario.openingLine, avatar?.voice);
       }
     } catch (caught) {
       managerRef.current = null;
@@ -255,9 +272,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       }
 
       setLatency({ llmMs: result.meta?.llm_ms ?? 0, replyMs: Math.round(performance.now() - started) });
+      setEmotion(result.emotion ?? null);
       turnStartRef.current = avatar ? started : null;
       pushMessage({ id: nextId(), role: "assistant", content: result.response });
-      await speak(result.response);
+      await speak(result.response, result.voice);
     } catch (caught) {
       turnStartRef.current = null;
       setActivity("idle");
@@ -320,6 +338,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         `OpenAI ${seconds(latency.llmMs)}`,
         `reply ${seconds(latency.replyMs)}`,
         ...(latency.speakingMs !== undefined ? [`speaking after ${seconds(latency.speakingMs)}`] : []),
+        ...(emotion ? [`voice ${emotion.label} ${emotion.intensity.toFixed(1)}`] : []),
       ].join(" · ")
     : null;
 

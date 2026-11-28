@@ -4,6 +4,7 @@ import { BrandLink } from "@/components/BrandLink";
 import { CaseReview } from "@/components/CaseReview";
 import { backendGet } from "@/lib/backend";
 import type { Difficulty } from "@/lib/difficulty";
+import type { Temperament } from "@/lib/temperament";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ type AuthoringCase = {
     case_id: string;
     status: "pending" | "approved";
     difficulty: Difficulty | null;
+    temperament?: Temperament | null;
     case: { title: string; suggested_difficulty: { level: Difficulty; reason: string } } & Record<string, unknown>;
   };
   anonymizedText: string | null;
@@ -46,7 +48,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           <h1>{caseFile.case.title}</h1>
         </div>
         <p className="intro-copy">
-          Check the case against the anonymized record, correct the JSON, choose a level and approve.
+          Check the case against the anonymized record, correct the JSON, choose a level and a temperament, and approve.
           Approval creates the case's D-ID avatar if it has none, which uses D-ID credits. Only approved cases appear in the patient list.
         </p>
       </section>
@@ -55,6 +57,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         caseId={caseFile.case_id}
         initialJson={JSON.stringify(caseFile.case, null, 2)}
         initialDifficulty={caseFile.difficulty}
+        initialTemperament={caseFile.temperament ?? null}
         suggested={caseFile.case.suggested_difficulty}
         status={caseFile.status}
       />

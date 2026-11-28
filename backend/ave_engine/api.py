@@ -13,13 +13,14 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 from pydantic import ValidationError
 
-from .avatars import AvatarError, ensure_avatar
+from .avatars import AvatarError, apply_temperament_voice, ensure_avatar
 from .cases import CaseRepository
 from .conversation import ConversationError, PatientConversation, parse_history
 from .llm import BudgetExceededError, OpenAICallError
 from .pipeline.anonymizer import PipelineError
 from .pipeline.run import run_pipeline_events
 from .pipeline.schema import DIFFICULTIES, CaseContent, format_issues
+from .temperaments import TEMPERAMENTS
 
 UPLOAD_EXTENSIONS = {".pdf", ".txt"}
 log = logging.getLogger(__name__)
@@ -89,6 +90,8 @@ def respond():
         {
             "scenario_id": scenario_id.strip(),
             "response": result.text,
+            "emotion": {"label": result.emotion, "intensity": result.intensity},
+            "voice": result.voice,
             "meta": {
                 "engine": "openai",
                 "model": result.model,
@@ -179,7 +182,8 @@ def get_uploaded_case(case_id: str):
 
 @api.put("/authoring/cases/<string:case_id>")
 def save_uploaded_case(case_id: str):
-    """Body: {"content": "<case JSON as text>", "difficulty": "easy|medium|hard|null", "approve": bool}.
+    """Body: {"content": "<case JSON as text>", "difficulty": "easy|medium|hard|null",
+    "temperament": "calm|anxious|angry|sad|dismissive|null", "approve": bool}.
     Saving keeps the status; approving makes the case playable. No OpenAI call."""
     existing = cases.uploads.get(case_id)
     if existing is None:
@@ -198,6 +202,7 @@ def save_uploaded_case(case_id: str):
         return jsonify({"errors": format_issues(error)}), 400
 
     difficulty = payload.get("difficulty") if payload.get("difficulty") in DIFFICULTIES else None
+    temperament = payload.get("temperament") if payload.get("temperament") in TEMPERAMENTS else None
     approve = payload.get("approve") is True
     if approve and difficulty is None:
         return jsonify({"errors": ["Choose a difficulty level before approving."]}), 400
@@ -205,6 +210,7 @@ def save_uploaded_case(case_id: str):
     updated = existing.model_copy(update={
         "case": content,
         "difficulty": difficulty,
+        "temperament": temperament,
         "status": "approved" if approve else "pending",
         "approved_at": datetime.now(timezone.utc).isoformat() if approve else None,
     })
@@ -216,6 +222,8 @@ def save_uploaded_case(case_id: str):
     avatar_error = None
     if approve:
         avatar_error = _create_avatar(case_id)
+    # The temperament picks the voice; an avatar that exists already switches right away.
+    apply_temperament_voice(cases.avatars, case_id, temperament, content.demographics.sex)
     return jsonify({"ok": True, "status": updated.status, "avatarError": avatar_error})
 
 
