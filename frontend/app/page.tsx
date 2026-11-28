@@ -1,21 +1,51 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
-import { UploadRecordButton } from "@/components/UploadRecordButton";
-import { DIFFICULTY_HINT, DIFFICULTY_LABEL } from "@/lib/difficulty";
-import { getPendingCases, getScenarios, type PendingCase, type Scenario } from "@/lib/scenarios";
+import { DifficultyFilter, countByLevel, filterHref, parseLevel } from "@/components/DifficultyFilter";
+import { DIFFICULTY_LABEL } from "@/lib/difficulty";
+import { getScenarios, type Scenario } from "@/lib/scenarios";
+import { getSessions, scoreBand, type SessionSummary } from "@/lib/sessions";
 
 // Patients come from the Flask API; approved uploads appear without a rebuild.
 export const dynamic = "force-dynamic";
 
-export default async function Home() {
+type Progress = "completed" | "todo";
+const PROGRESS_OPTIONS: { value: Progress | null; label: string }[] = [
+  { value: null, label: "All patients" },
+  { value: "completed", label: "Completed" },
+  { value: "todo", label: "Not completed" },
+];
+
+function parseProgress(value: string | string[] | undefined): Progress | null {
+  return value === "completed" || value === "todo" ? value : null;
+}
+
+export default async function Home({
+  searchParams,
+}: {
+  searchParams: Promise<{ level?: string | string[]; progress?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const level = parseLevel(params.level);
+  const progress = parseProgress(params.progress);
   let scenarios: Scenario[] = [];
-  let pending: PendingCase[] = [];
+  // Latest session per patient (the API lists newest first).
+  const latest = new Map<string, SessionSummary>();
   let backendError: string | null = null;
   try {
-    [scenarios, pending] = await Promise.all([getScenarios(), getPendingCases()]);
+    const [allScenarios, sessions] = await Promise.all([getScenarios(), getSessions()]);
+    scenarios = allScenarios;
+    for (const session of sessions) if (!latest.has(session.scenarioId)) latest.set(session.scenarioId, session);
   } catch (error) {
     backendError = error instanceof Error ? error.message : "The backend is not reachable.";
   }
+
+  const isCompleted = (scenario: Scenario) => latest.has(scenario.id);
+  const matchesProgress = (scenario: Scenario, value: Progress | null) =>
+    value === null || (value === "completed") === isCompleted(scenario);
+  // Each filter's counts reflect the other filter, so the numbers match what a click shows.
+  const byLevel = level ? scenarios.filter((scenario) => scenario.difficulty === level) : scenarios;
+  const byProgress = scenarios.filter((scenario) => matchesProgress(scenario, progress));
+  const visible = byLevel.filter((scenario) => matchesProgress(scenario, progress));
 
   return (
     <main className="app-shell">
@@ -42,8 +72,33 @@ export default async function Home() {
           <span className="section-kicker">Patients</span>
           <h2>{scenarios.length} available</h2>
         </div>
-        <UploadRecordButton />
       </div>
+
+      {scenarios.length > 0 && (
+        <div className="filter-row">
+          <nav className="level-filter" aria-label="Filter by progress">
+            {PROGRESS_OPTIONS.map((option) => (
+              <Link
+                key={option.label}
+                href={filterHref("/", { progress: option.value, level })}
+                className={`level-chip progress-chip-${option.value ?? "all"} ${progress === option.value ? "selected" : ""}`}
+                aria-current={progress === option.value ? "page" : undefined}
+              >
+                {option.label}{" "}
+                <span>{byLevel.filter((scenario) => matchesProgress(scenario, option.value)).length}</span>
+              </Link>
+            ))}
+          </nav>
+          <DifficultyFilter
+            basePath="/"
+            keep={{ progress }}
+            allLabel="All levels"
+            current={level}
+            counts={countByLevel(byProgress)}
+            total={byProgress.length}
+          />
+        </div>
+      )}
 
       {backendError && (
         <div className="notice notice-warning" role="alert">
@@ -58,18 +113,23 @@ export default async function Home() {
       )}
 
       <section className="case-grid" aria-label="Available patients">
-        {scenarios.map((scenario) => (
-          <Link key={scenario.id} className="case-card" href={`/interview/${scenario.id}`}>
+        {visible.map((scenario) => (
+          <Link
+            key={scenario.id}
+            className={`case-card ${isCompleted(scenario) ? "case-card-completed" : ""}`}
+            href={isCompleted(scenario) ? `/history/${scenario.id}` : `/interview/${scenario.id}`}
+          >
             <div className="case-card-top">
-              <span className="case-avatar" aria-hidden="true">
-                {scenario.patientName
-                  .split(" ")
-                  .map((part) => part[0])
-                  .join("")
-                  .slice(0, 3)}
-              </span>
+              {isCompleted(scenario) && (
+                <span className="completed-status">
+                  <svg viewBox="0 0 16 16" aria-hidden="true">
+                    <circle cx="8" cy="8" r="8" />
+                    <path d="M4.8 8.3l2.1 2.1 4.3-4.6" />
+                  </svg>
+                  Completed
+                </span>
+              )}
               <span className="case-tags">
-                {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
                 <span className={`difficulty difficulty-${scenario.difficulty}`}>
                   {DIFFICULTY_LABEL[scenario.difficulty]}
                 </span>
@@ -77,7 +137,6 @@ export default async function Home() {
             </div>
 
             <div className="case-card-body">
-              <span className="section-kicker">Virtual patient</span>
               <h2>{scenario.patientName}</h2>
               <p className="case-demographics">
                 {scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span>
@@ -86,31 +145,30 @@ export default async function Home() {
             </div>
 
             <div className="case-card-footer">
-              <p className="case-hint">{DIFFICULTY_HINT[scenario.difficulty]}</p>
               <span className="case-start">
-                Start interview
+                {isCompleted(scenario) ? "View sessions" : "Start interview"}
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M4 10h12M11 5l5 5-5 5" />
                 </svg>
               </span>
+              {(() => {
+                const score = latest.get(scenario.id)?.totalScore;
+                return typeof score === "number" ? (
+                  <span className="case-last-score">
+                    Last score <strong className={`score-text-${scoreBand(score)}`}>{score}</strong>
+                  </span>
+                ) : null;
+              })()}
             </div>
           </Link>
         ))}
       </section>
 
-      {pending.length > 0 && (
-        <section className="pending-list" aria-label="Cases awaiting review">
-          <span className="section-kicker">Awaiting teacher review</span>
-          <ul>
-            {pending.map((item) => (
-              <li key={item.id}>
-                <span>{item.title}</span>
-                <small>{new Date(item.createdAt).toLocaleString("en-GB")}</small>
-                <Link href={`/review/${item.id}`}>Review</Link>
-              </li>
-            ))}
-          </ul>
-        </section>
+      {!backendError && visible.length === 0 && (
+        <p className="list-empty">
+          No {progress === "completed" ? "completed " : progress === "todo" ? "remaining " : ""}
+          {level ? `${DIFFICULTY_LABEL[level].toLowerCase()} ` : ""}patients{progress ? "" : " available yet"}.
+        </p>
       )}
 
       <footer className="footer">

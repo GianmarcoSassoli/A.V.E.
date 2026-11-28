@@ -10,28 +10,21 @@ const LEVELS: Difficulty[] = ["easy", "medium", "hard"];
 
 type Props = {
   caseId: string;
-  initialJson: string;
+  initialMarkdown: string;
   initialDifficulty: Difficulty | null;
   initialTemperament: Temperament | null;
   suggested: { level: Difficulty; reason: string };
   status: "pending" | "approved";
 };
 
-export function CaseReview({ caseId, initialJson, initialDifficulty, initialTemperament, suggested, status }: Props) {
+export function CaseReview({ caseId, initialMarkdown, initialDifficulty, initialTemperament, suggested, status }: Props) {
   const router = useRouter();
-  const [json, setJson] = useState(initialJson);
+  const [markdown, setMarkdown] = useState(initialMarkdown);
   const [difficulty, setDifficulty] = useState<Difficulty | null>(initialDifficulty);
   const [temperament, setTemperament] = useState<Temperament | null>(initialTemperament);
   const [errors, setErrors] = useState<string[]>([]);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  let syntaxError: string | null = null;
-  try {
-    JSON.parse(json);
-  } catch (error) {
-    syntaxError = (error as Error).message;
-  }
 
   async function submit(approve: boolean) {
     setBusy(true);
@@ -41,7 +34,7 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, initialTemp
       const response = await fetch(`${PUBLIC_BACKEND_URL}/api/v1/authoring/cases/${encodeURIComponent(caseId)}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ content: json, difficulty, temperament, approve }),
+        body: JSON.stringify({ markdown, difficulty, temperament, approve }),
       });
       // A non-JSON reply (e.g. Flask's HTML 413 page) is a server error, not a network one.
       const result = (await response.json().catch(() => ({}))) as { ok?: boolean; errors?: string[]; avatarError?: string | null };
@@ -51,10 +44,10 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, initialTemp
       }
       if (approve && result.avatarError) {
         // Approved and playable, but without its own face: the interview runs text-only.
-        setMessage(`Approved, but the patient's avatar could not be created: ${result.avatarError} Approve again to retry.`);
+        setMessage(`Published, but the patient's avatar could not be created: ${result.avatarError} Publish again to retry.`);
         router.refresh();
       } else if (approve) {
-        router.push("/");
+        router.push("/admin");
         router.refresh();
       } else {
         setMessage("Saved. The case is still pending.");
@@ -114,17 +107,26 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, initialTemp
         </div>
       </div>
 
-      <label className="section-kicker" htmlFor="case-json">Case file (JSON)</label>
+      <label className="section-kicker" htmlFor="case-markdown">Case file</label>
       <textarea
-        id="case-json"
-        className={`case-json ${syntaxError ? "invalid" : ""}`}
-        value={json}
-        onChange={(event) => setJson(event.target.value)}
-        spellCheck={false}
+        id="case-markdown"
+        className={`case-markdown ${errors.length > 0 ? "invalid" : ""}`}
+        value={markdown}
+        onChange={(event) => setMarkdown(event.target.value)}
       />
-      <p className={`json-status ${syntaxError ? "invalid" : ""}`}>
-        {syntaxError ? `JSON syntax error: ${syntaxError}` : "JSON syntax OK. The schema is checked when you save."}
-      </p>
+      <details className="markdown-help">
+        <summary>How to edit</summary>
+        <ul>
+          <li>Change any text freely. Keep the <code>##</code> and <code>###</code> headings and the <code>- Label:</code> at the start of each fact line.</li>
+          <li>Add a fact: copy a <code>### F…</code> block, give it a new id (e.g. <code>F12</code>) and fill in its lines.</li>
+          <li>
+            Category: chief complaint, present illness, past medical history, medications, allergies, family history,
+            habits or social history. Source: record or generated.
+          </li>
+          <li>Vague answer is what the patient says to a vague question; Reveals fully when is the question that gets the full fact.</li>
+          <li>Under Denies, Words the patient never uses and Findings, write one item per <code>-</code> line.</li>
+        </ul>
+      </details>
 
       {errors.length > 0 && (
         <div className="notice notice-error" role="alert">
@@ -140,20 +142,20 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, initialTemp
       {message && <p className="json-status">{message}</p>}
 
       <div className="review-actions">
-        <button className="button button-quiet" disabled={busy || !!syntaxError} onClick={() => void submit(false)}>
+        <button className="button button-quiet" disabled={busy} onClick={() => void submit(false)}>
           Save draft
         </button>
         <button
           className="button button-primary"
-          disabled={busy || !!syntaxError || !difficulty}
+          disabled={busy || !difficulty}
           onClick={() => void submit(true)}
           title={difficulty ? undefined : "Choose a difficulty level first"}
         >
           {busy
             ? status === "approved" ? "Saving…" : "Creating avatar…"
             : status === "approved"
-              ? "Save and keep approved"
-              : "Approve and create avatar"}
+              ? "Save and keep published"
+              : "Publish and create avatar"}
         </button>
       </div>
     </section>

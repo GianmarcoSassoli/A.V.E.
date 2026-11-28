@@ -26,16 +26,10 @@ export type Scenario = {
   } | null;
 };
 
-export type PendingCase = { id: string; title: string; createdAt: string };
-
 export async function getScenarios(): Promise<Scenario[]> {
   return (await backendGet<Scenario[]>("/cases")) ?? [];
 }
 
 export async function getScenario(id: string): Promise<Scenario | null> {
   return backendGet<Scenario>(`/cases/${encodeURIComponent(id)}`);
-}
-
-export async function getPendingCases(): Promise<PendingCase[]> {
-  return (await backendGet<PendingCase[]>("/authoring/cases?status=pending")) ?? [];
 }

@@ -13,13 +13,16 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 from pydantic import ValidationError
 
-from .avatars import AvatarError, apply_temperament_voice, ensure_avatar
+from .avatars import AvatarError, apply_temperament_voice, delete_agent_quietly, ensure_avatar
 from .cases import CaseRepository
 from .conversation import ConversationError, PatientConversation, parse_history
+from .feedback import FeedbackCoach, FeedbackError, FeedbackModelError, parse_turns
 from .llm import BudgetExceededError, OpenAICallError
 from .pipeline.anonymizer import PipelineError
+from .pipeline.markdown import MarkdownCaseError, case_to_markdown, describe_issues, markdown_to_case
 from .pipeline.run import run_pipeline_events
 from .pipeline.schema import DIFFICULTIES, CaseContent, format_issues
+from .sessions import SessionStore, public as public_session
 from .temperaments import TEMPERAMENTS
 
 UPLOAD_EXTENSIONS = {".pdf", ".txt"}
@@ -28,6 +31,8 @@ log = logging.getLogger(__name__)
 api = Blueprint("api", __name__)
 cases = CaseRepository()
 conversation = PatientConversation(cases)
+feedback_coach = FeedbackCoach(cases)
+sessions = SessionStore()
 
 
 def error_response(message: str, status: int):
@@ -103,6 +108,57 @@ def respond():
     )
 
 
+@api.post("/feedback")
+def feedback():
+    """Body: {"scenario_id", "turns": [{"role": "student"|"patient", "text"}]} -> feedback report.
+    The report never contains a fact's clinical truth: covered facts carry the patient's own
+    words from the transcript, missed facts only their topic and a suggested question."""
+    if not request.is_json:
+        return error_response("Content-Type must be application/json.", 415)
+    payload: Any = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error_response("Request body must be a JSON object.", 400)
+
+    scenario_id = payload.get("scenario_id")
+    if not isinstance(scenario_id, str) or not scenario_id.strip() or len(scenario_id) > 100:
+        return error_response("scenario_id must be a non-empty string of at most 100 characters.", 400)
+
+    try:
+        turns = parse_turns(payload.get("turns"))
+        report = feedback_coach.report(scenario_id.strip(), turns)
+    except FeedbackError as error:
+        return error_response(str(error), 400)
+    except KeyError:
+        return error_response("Case not found.", 404)
+    except BudgetExceededError as error:
+        return error_response(str(error), 429)
+    except (OpenAICallError, FeedbackModelError) as error:
+        return error_response(f"The feedback could not be generated: {error}", 502)
+
+    # Keep the finished session so the student can look back at it later.
+    session = sessions.save(
+        scenario_id.strip(),
+        [{"role": turn.role, "text": turn.text} for turn in turns],
+        report,
+    )
+    return jsonify({"data": report, "sessionId": session["id"]})
+
+
+@api.get("/sessions")
+def list_sessions():
+    """Past practice sessions, newest first; ?scenario_id= limits them to one case."""
+    scenario_id = request.args.get("scenario_id") or None
+    return jsonify({"data": sessions.list(scenario_id)})
+
+
+@api.get("/sessions/<string:session_id>")
+def get_session(session_id: str):
+    session = sessions.get(session_id)
+    if session is None:
+        return error_response("Session not found.", 404)
+    return jsonify({"data": public_session(session)})
+
+
 # ---------------------------------------------------------------------------
 # Clinical record upload -> pending case (teacher authoring)
 #
@@ -174,6 +230,7 @@ def get_uploaded_case(case_id: str):
     return jsonify({
         "data": {
             "caseFile": case_file.model_dump(mode="json"),
+            "markdown": case_to_markdown(case_file.case),
             "anonymizedText": anonymized_text,
             "report": report,
         }
@@ -182,24 +239,37 @@ def get_uploaded_case(case_id: str):
 
 @api.put("/authoring/cases/<string:case_id>")
 def save_uploaded_case(case_id: str):
-    """Body: {"content": "<case JSON as text>", "difficulty": "easy|medium|hard|null",
-    "temperament": "calm|anxious|angry|sad|dismissive|null", "approve": bool}.
+    """Body: {"markdown": "<case as Markdown>" | "content": "<case JSON as text>",
+    "difficulty": "easy|medium|hard|null", "temperament": "calm|anxious|angry|sad|dismissive|null",
+    "approve": bool}.
     Saving keeps the status; approving makes the case playable. No OpenAI call."""
     existing = cases.uploads.get(case_id)
     if existing is None:
         return jsonify({"errors": ["Case not found."]}), 404
     payload = request.get_json(silent=True)
-    if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
-        return jsonify({"errors": ["Missing case JSON."]}), 400
+    if not isinstance(payload, dict):
+        return jsonify({"errors": ["Missing case content."]}), 400
 
-    try:
-        raw = json.loads(payload["content"])
-    except json.JSONDecodeError as error:
-        return jsonify({"errors": [f"Invalid JSON: {error}"]}), 400
-    try:
-        content = CaseContent.model_validate(raw)
-    except ValidationError as error:
-        return jsonify({"errors": format_issues(error)}), 400
+    if isinstance(payload.get("markdown"), str):
+        try:
+            raw = markdown_to_case(payload["markdown"], existing.case)
+        except MarkdownCaseError as error:
+            return jsonify({"errors": error.problems}), 400
+        try:
+            content = CaseContent.model_validate(raw)
+        except ValidationError as error:
+            return jsonify({"errors": describe_issues(format_issues(error), raw)}), 400
+    elif isinstance(payload.get("content"), str):
+        try:
+            raw = json.loads(payload["content"])
+        except json.JSONDecodeError as error:
+            return jsonify({"errors": [f"Invalid JSON: {error}"]}), 400
+        try:
+            content = CaseContent.model_validate(raw)
+        except ValidationError as error:
+            return jsonify({"errors": format_issues(error)}), 400
+    else:
+        return jsonify({"errors": ["Missing case content."]}), 400
 
     difficulty = payload.get("difficulty") if payload.get("difficulty") in DIFFICULTIES else None
     temperament = payload.get("temperament") if payload.get("temperament") in TEMPERAMENTS else None
@@ -225,6 +295,19 @@ def save_uploaded_case(case_id: str):
     # The temperament picks the voice; an avatar that exists already switches right away.
     apply_temperament_voice(cases.avatars, case_id, temperament, content.demographics.sex)
     return jsonify({"ok": True, "status": updated.status, "avatarError": avatar_error})
+
+
+@api.delete("/authoring/cases/<string:case_id>")
+def delete_uploaded_case(case_id: str):
+    """Delete an uploaded case (pending or published) with its stored files and
+    its D-ID agent. Built-in cases cannot be deleted."""
+    if not cases.uploads.delete(case_id):
+        return error_response("Case not found.", 404)
+    avatar = cases.avatars.remove(case_id)
+    if avatar and avatar.get("agent_id"):
+        # Best effort: the case is gone either way; a leftover agent only uses D-ID storage.
+        delete_agent_quietly(avatar["agent_id"])
+    return jsonify({"ok": True})
 
 
 def _create_avatar(scenario_id: str) -> str | None:

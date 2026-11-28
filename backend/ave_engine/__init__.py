@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     def limit_request_size():
         if request.endpoint == "api.upload_record":
             request.max_content_length = current_settings.max_upload_bytes
-        elif request.endpoint in ("api.save_uploaded_case", "api.respond"):
+        elif request.endpoint in ("api.save_uploaded_case", "api.respond", "api.feedback"):
             request.max_content_length = current_settings.max_case_json_bytes
         else:
             request.max_content_length = current_settings.max_request_bytes
@@ -44,7 +44,7 @@ def create_app(settings: Settings | None = None) -> Flask:
         if origin and origin in current_settings.frontend_origins:
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Headers"] = "Content-Type"
-            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, OPTIONS"
+            response.headers["Access-Control-Allow-Methods"] = "GET, POST, PUT, DELETE, OPTIONS"
             response.headers.add("Vary", "Origin")
         return response
 
