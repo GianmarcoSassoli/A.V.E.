@@ -436,7 +436,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   }, []);
 
   const activityLabel = {
-    idle: "Ready",
+    idle: "Waiting for you",
     listening: "Listening",
     thinking: "Preparing response",
     talking: "Patient speaking",
@@ -453,13 +453,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
             </svg>
             All patients
           </Link>
-          <span
-            className={`connection connection-${connection}`}
-            role="status"
-          >
-            <span className="status-dot" />
-            {connection}
-          </span>
         </div>
       </header>
 

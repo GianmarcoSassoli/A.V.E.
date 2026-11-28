@@ -125,51 +125,6 @@ a:focus-visible {
   font-weight: 600;
 }
 
-.connection {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 7px 11px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: rgb(255 254 251 / 76%);
-  color: var(--muted);
-  font-size: 0.72rem;
-  font-weight: 600;
-  text-transform: capitalize;
-  backdrop-filter: blur(8px);
-}
-
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #a9b3b0;
-  box-shadow: 0 0 0 3px rgb(169 179 176 / 15%);
-}
-
-.connection-connected {
-  border-color: #bee2d8;
-  background: #edf8f5;
-  color: var(--teal-dark);
-}
-
-.connection-connected .status-dot {
-  background: #20a78d;
-  box-shadow: 0 0 0 3px rgb(32 167 141 / 15%);
-}
-
-.connection-connecting {
-  border-color: #ead9ad;
-  background: #fff9e9;
-  color: var(--amber);
-}
-
-.connection-connecting .status-dot {
-  background: #d19a31;
-  animation: pulse 1.4s infinite;
-}
-
 .intro {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) minmax(280px, 0.7fr);
