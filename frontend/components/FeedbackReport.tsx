@@ -152,9 +152,11 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
       </section>
 
       <div className="feedback-grid">
-        <section className="feedback-card" aria-label="History checklist">
-          <span className="section-kicker">History taking</span>
-          <h2>Case checklist</h2>
+        <section className="feedback-card checklist-card" aria-label="History checklist">
+          <div>
+            <span className="section-kicker">History taking</span>
+            <h2>Case checklist</h2>
+          </div>
           <ul className="fact-list">
             {facts.map((fact) => (
               <FactRow key={fact.id} fact={fact} />

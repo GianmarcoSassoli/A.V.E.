@@ -1752,6 +1752,23 @@ code {
   list-style: none;
 }
 
+/* The checklist card takes the height of the right column (Communication +
+   Structure) instead of its own: the list's flex basis is 0, so it adds nothing
+   to the grid row, then grows into the card and scrolls under the fixed title. */
+.checklist-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.checklist-card .fact-list {
+  flex: 1 1 0;
+  min-height: 0;
+  align-content: start;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
 .fact {
   display: grid;
   grid-template-columns: 26px minmax(0, 1fr);
@@ -1953,6 +1970,13 @@ code {
 @media (max-width: 900px) {
   .feedback-grid {
     grid-template-columns: 1fr;
+  }
+
+  /* Stacked columns: no right column to match, so the whole list shows. */
+  .checklist-card .fact-list {
+    flex: none;
+    overflow-y: visible;
+    padding-right: 0;
   }
 
   .score-panel {
