@@ -1,9 +1,12 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
 import { DIFFICULTY_HINT, DIFFICULTY_LABEL } from "@/lib/difficulty";
-import { SCENARIOS } from "@/lib/scenarios";
+import { getScenarios } from "@/lib/scenarios";
 
-export default function Home() {
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  const scenarios = await getScenarios();
   return (
     <main className="app-shell">
       <header className="topbar">
@@ -25,7 +28,7 @@ export default function Home() {
       </section>
 
       <section className="case-grid" aria-label="Available patients">
-        {SCENARIOS.map((scenario) => (
+        {scenarios.map((scenario) => (
           <Link key={scenario.id} className="case-card" href={`/interview/${scenario.id}`}>
             <div className="case-card-top">
               <span className="case-avatar" aria-hidden="true">

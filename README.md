@@ -1,76 +1,78 @@
 # A.V.E. – Artificial Virtual Examinee
 
-A virtual patient that medical students can talk to by voice, to practise history-taking on demand. Built at HackaTUM 2026 for the Avelios Medical challenge.
+A virtual patient that medical students can talk to by voice to practise history-taking on demand. Built for the Avelios Medical challenge at HackaTUM 2026.
 
 - [Challenge brief](docs/challenge.md)
-- [MVP & backlog (with current status)](docs/mvp-backlog.md)
+- [MVP and backlog](docs/mvp-backlog.md)
 
-## What runs today
-
-A Next.js web app with a real-time talking avatar from [D-ID](https://www.d-id.com). The avatar connects over WebRTC and streams its answer instead of waiting for a rendered video.
+## Project structure
 
 ```text
-student microphone → speech-to-text → D-ID agent (its own LLM + persona) → streamed avatar video + voice
+frontend/   Next.js user interface and D-ID avatar session
+backend/    Flask REST API and patient engine
+docs/       Challenge and product documentation
 ```
 
-- **Expressive (V4) agent:** the D-ID SDK takes microphone audio directly.
-- **Talks/Clips agent:** the browser transcribes the microphone (Web Speech API, Chrome/Edge), then sends the text with `agent.chat()`.
-- **Text fallback:** typed messages go to the same live session.
+The frontend loads its case catalogue from the Flask REST API. Interview audio and text still go directly to the configured D-ID agent; the patient response endpoint is not connected to the interview yet.
 
-The patient's persona and LLM are currently configured inside D-ID Studio, not in this repo.
+## Frontend
 
-## Setup
+Requires Node.js 20 or newer.
 
-Requires Node 20+.
+### Configure D-ID
 
-### 1. D-ID agent
+Create `frontend/.env.local`:
 
-1. In [D-ID Studio](https://studio.d-id.com), create and publish an agent. Copy its ID (starts with `agt_`).
-2. Create a client key for that agent and add these origins to its allowed domains:
-   - `http://localhost:3000`
-   - the production origin, if any
-3. Put the values in `.env.local` at the repo root (git-ignored):
-
-   ```env
-   NEXT_PUBLIC_DID_AGENT_ID=agt_your_agent_id
-   NEXT_PUBLIC_DID_CLIENT_KEY=your_domain_restricted_client_key
-   ```
-
-The `NEXT_PUBLIC_` prefix exposes these values to the browser on purpose: D-ID client keys are meant for frontend use and are restricted by agent and origin. Never put an account API key or `OPENAI_API_KEY` in a `NEXT_PUBLIC_` variable.
-
-`DID_API_KEY` (and optional `DID_SOURCE_URL`) are only used by the older rendered-MP4 routes, which the page no longer calls.
-
-### 2. Run
-
-```bash
-npm install
+```env
+NEXT_PUBLIC_DID_AGENT_ID=agt_your_agent_id
+NEXT_PUBLIC_DID_CLIENT_KEY=your_domain_restricted_client_key
 ```
 
+The client key must be restricted to the agent and allowed browser origins. Never put a D-ID account API key or an OpenAI key in a `NEXT_PUBLIC_` variable.
+
+### Install and run
+
 ```bash
+cd frontend
+npm ci
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Restart the dev server after changing `.env.local`.
+Open [http://localhost:3000](http://localhost:3000). Chrome or Edge provides the best browser speech-recognition support.
 
-1. Click **Connect avatar**.
-2. Allow microphone access.
-3. Click **Talk to agent**, speak, then **Stop listening**. Or type a message and click **Send**.
-
-### Build check
+Build check:
 
 ```bash
+cd frontend
 npm run build
 ```
 
-There are no automated tests yet (the disclosure/consistency test set is MVP item 9).
+## Backend
 
-## Code map
+The backend requires Python 3.11 or newer. It currently provides a health endpoint and a deterministic placeholder response endpoint. It does not call an LLM or D-ID yet.
 
-| Path | What it does |
-| --- | --- |
-| `app/page.tsx` | The single page: sets up `@d-id/client-sdk`, the WebRTC stream, microphone, messages and connection lifecycle |
-| `lib/stt.ts` | Browser speech-to-text behind an `SttEngine` interface, so Whisper/Deepgram can be swapped in later |
-| `lib/process.ts` | Hook for transforming text before the avatar speaks it (currently identity) |
-| `app/api/talk/*`, `lib/did.ts` | Previous rendered-MP4 implementation via the D-ID Talks API; unused by the page |
+```bash
+cd backend
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python run.py
+```
 
-D-ID docs: [Agent Sessions guide](https://docs.d-id.com/docs/agent-session-quickstart), [SDK reference](https://sdk.d-id.com/).
+The API runs at [http://127.0.0.1:5001](http://127.0.0.1:5001).
+
+See [backend/README.md](backend/README.md) for the endpoint contract.
+
+## Current flow
+
+```text
+student microphone → browser/D-ID speech recognition → D-ID agent → streamed avatar
+```
+
+The intended next step is:
+
+```text
+student → frontend → Flask patient engine → D-ID voice/avatar
+```
+
+The complete case facts must remain server-side so students cannot inspect the browser bundle to reveal them.

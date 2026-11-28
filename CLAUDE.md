@@ -26,11 +26,15 @@ Read these before planning or building anything:
 - Never commit secrets. API keys go in `.env`, which is git-ignored.
 
 ## Tech stack
-- Next.js 16 (App Router) + React 19 + TypeScript, at the repo root (no subfolder).
+- Monorepo layout: the Next.js app is in `frontend/`; the Flask patient-engine API is in `backend/`.
+- Frontend: Next.js 16 (App Router) + React 19 + TypeScript.
 - Avatar and voice: D-ID real-time agent via `@d-id/client-sdk` (WebRTC). The agent's LLM and persona are currently set in D-ID Studio.
-- Speech-to-text: browser Web Speech API (`lib/stt.ts`, swappable `SttEngine` interface).
-- Config: `NEXT_PUBLIC_DID_AGENT_ID` and `NEXT_PUBLIC_DID_CLIENT_KEY` in `.env.local`; `OPENAI_API_KEY` in `.env`. Only D-ID client keys may use the `NEXT_PUBLIC_` prefix.
-- Install: `npm install`. Run: `npm run dev` (http://localhost:3000). Check: `npm run build`.
-- Tests: none yet; the disclosure/consistency test set (MVP 9) still has to be built.
-- Routes: `/` lists the patients (`app/page.tsx`); `/interview/[id]` is the interview (`components/InterviewRoom.tsx`). The patient list comes from `lib/scenarios.ts` (server-only, reads `cases/cases.json`); never import it into a client component, or the case facts end up in the browser bundle. Client code imports labels from `lib/difficulty.ts` instead.
-- `app/api/talk/*` and `lib/did.ts` are the old rendered-MP4 path, unused by the page.
+- Speech-to-text: browser Web Speech API (`frontend/lib/stt.ts`, swappable `SttEngine` interface).
+- Frontend config: `NEXT_PUBLIC_DID_AGENT_ID` and `NEXT_PUBLIC_DID_CLIENT_KEY` in `frontend/.env.local`. Only D-ID client keys may use the `NEXT_PUBLIC_` prefix.
+- Backend config: server secrets such as `OPENAI_API_KEY` and `DID_API_KEY` belong in `backend/.env` and must never be exposed to the browser.
+- Frontend: `cd frontend && npm install`; run with `npm run dev` (http://localhost:3000); check with `npm run build`.
+- Backend: `cd backend && python3 -m venv .venv`; install with `python -m pip install -r requirements.txt`; run with `python run.py` (http://localhost:5001).
+- The disclosure/consistency test set (MVP 9) still has to be built.
+- Frontend routes: `/` lists patients and `/interview/[id]` runs the interview. Both load student-safe scenario data from the Flask REST API through `frontend/lib/scenarios.ts`.
+- Full case records live only in `backend/cases/cases.json`. The Flask case endpoints must never expose facts, answers, diagnoses, tests, or other hidden case data to the browser.
+- `frontend/app/api/talk/*` and `frontend/lib/did.ts` are the old rendered-MP4 path, unused by the page.

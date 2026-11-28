@@ -21,7 +21,7 @@ The MVP is a voice conversation with a coherent, selective, characterful patient
 | 5 | **Selective disclosure** — each fact has a vague answer and a full answer; the full one comes only when asked properly | Smoking, medication and key symptoms come out only after a direct question | 🔴 Not started |
 | 6 | **Patient language** — lay words, never clinical terms | No medical jargon in the patient's lines during a full interview | 🔴 Not started: depends on the persona prompt, which lives in D-ID Studio |
 | 7 | **Consistency** — no invented symptoms, no contradictions | A 15-minute interview with repeated questions produces no contradiction | 🔴 Not started |
-| 8 | **Two patients, same disease, different personalities** — e.g. one anxious, one who minimises with dry humour | Same questions to both give clearly different answers in content and tone | 🔴 Not started: one agent ID, set in `.env.local` |
+| 8 | **Two patients, same disease, different personalities** — e.g. one anxious, one who minimises with dry humour | Same questions to both give clearly different answers in content and tone | 🔴 Not started: one agent ID, set in `frontend/.env.local` |
 | 9 | **Proof it works** — a repeatable test set of student questions that checks disclosure, consistency and language | The test set runs and reports pass/fail per fact, not just one lucky demo | 🔴 Not started: no tests in the repo |
 | 10 | **Latency measured** — every turn timed end to end from the first prototype | A per-turn delay figure is shown or logged during the demo | 🔴 Not started: no per-turn timing yet |
 | 11 | **Minimal access point** — a simple page to pick a patient, talk, and end the session | A judge can start a conversation without our help | 🟡 Partial: one page with connect, talk and disconnect; no patient picker |
@@ -31,11 +31,11 @@ The MVP is a voice conversation with a coherent, selective, characterful patient
 
 What is built (by the team, see [README](../README.md)):
 
-- **Next.js web app** at the repo root, one page.
+- **Next.js web app** in `frontend/`, with a case picker and interview route.
 - **Real-time D-ID avatar**: the page connects to a D-ID agent over WebRTC with `@d-id/client-sdk`. The answer streams as video and voice, no rendered MP4 wait.
 - **Voice input**: Expressive (V4) agents take the microphone directly; other agents go through browser speech-to-text (Web Speech API, Chrome/Edge) and `agent.chat()`.
 - **Text-chat fallback**: typed messages use the same live session.
-- **Unused**: the older rendered-MP4 path (`app/api/talk/*`, `lib/did.ts`) and a pass-through `lib/process.ts` hook.
+- **Unused**: the older rendered-MP4 path (`frontend/app/api/talk/*`, `frontend/lib/did.ts`) and a pass-through `frontend/lib/process.ts` hook.
 
 Open decisions for the team:
 
