@@ -42,13 +42,12 @@ export function CaseReview({ caseId, initialMarkdown, initialDifficulty, initial
         setErrors(result.errors ?? [`Save failed (${response.status}).`]);
         return;
       }
-      if (approve && result.avatarError) {
-        // Approved and playable, but without its own face: the interview runs text-only.
-        setMessage(`Published, but the patient's avatar could not be created: ${result.avatarError} Publish again to retry.`);
-        router.refresh();
-      } else if (approve) {
-        router.push("/admin");
-        router.refresh();
+      if (approve) {
+        // Back to the admin list. A failed avatar does not block publishing (the case then
+        // runs text-only); the list shows why, so the teacher can open the case and retry.
+        const query = new URLSearchParams({ published: caseId });
+        if (result.avatarError) query.set("avatarError", result.avatarError.slice(0, 300));
+        router.push(`/admin?${query.toString()}`);
       } else {
         setMessage("Saved. The case is still pending.");
         router.refresh();

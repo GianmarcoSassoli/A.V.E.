@@ -32,7 +32,12 @@ function parseStatus(value: string | string[] | undefined): Status | null {
 export default async function AdminPage({
   searchParams,
 }: {
-  searchParams: Promise<{ level?: string | string[]; status?: string | string[] }>;
+  searchParams: Promise<{
+    level?: string | string[];
+    status?: string | string[];
+    published?: string | string[];
+    avatarError?: string | string[];
+  }>;
 }) {
   const params = await searchParams;
   const level = parseLevel(params.level);
@@ -53,6 +58,9 @@ export default async function AdminPage({
   const byLevel = level ? cases.filter((item) => item.difficulty === level) : cases;
   const byStatus = status ? cases.filter((item) => item.status === status) : cases;
   const visible = byLevel.filter((item) => !status || item.status === status);
+  // Set by the review page after "Publish": which case, and why its avatar failed (if it did).
+  const publishedCase = typeof params.published === "string" ? cases.find((item) => item.id === params.published) : undefined;
+  const avatarError = typeof params.avatarError === "string" ? params.avatarError : null;
 
   return (
     <main className="app-shell">
@@ -105,6 +113,33 @@ export default async function AdminPage({
             counts={countByLevel(byStatus)}
             total={byStatus.length}
           />
+        </div>
+      )}
+
+      {publishedCase && (
+        <div className={`notice ${avatarError ? "notice-warning" : "notice-success"}`} role="status">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            {avatarError ? (
+              <>
+                <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
+              </>
+            ) : (
+              <>
+                <circle cx="12" cy="12" r="9" /><path d="M8 12.5l2.8 2.8L16 9.8" />
+              </>
+            )}
+          </svg>
+          <div>
+            <strong>“{publishedCase.title}” is published</strong>
+            {avatarError ? (
+              <p>
+                Its avatar could not be created, so students talk to it in text only. {avatarError}{" "}
+                <Link href={`/admin/cases/${publishedCase.id}`}>Open the case</Link> and publish again to retry.
+              </p>
+            ) : (
+              <p>Students can now find this patient in the student view.</p>
+            )}
+          </div>
         </div>
       )}
 

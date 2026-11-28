@@ -795,6 +795,17 @@ a.button-primary {
   color: #755513;
 }
 
+.notice-success {
+  border-color: #b9dccf;
+  background: #eef8f4;
+  color: var(--teal-dark);
+}
+
+.notice a {
+  color: inherit;
+  font-weight: 700;
+}
+
 .notice-error {
   border-color: #edc6c6;
   background: #fff1f1;
