@@ -1,0 +1,128 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { PUBLIC_BACKEND_URL } from "@/lib/backend";
+import { DIFFICULTY_LABEL, type Difficulty } from "@/lib/difficulty";
+
+const LEVELS: Difficulty[] = ["easy", "medium", "hard"];
+
+type Props = {
+  caseId: string;
+  initialJson: string;
+  initialDifficulty: Difficulty | null;
+  suggested: { level: Difficulty; reason: string };
+  status: "pending" | "approved";
+};
+
+export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, status }: Props) {
+  const router = useRouter();
+  const [json, setJson] = useState(initialJson);
+  const [difficulty, setDifficulty] = useState<Difficulty | null>(initialDifficulty);
+  const [errors, setErrors] = useState<string[]>([]);
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  let syntaxError: string | null = null;
+  try {
+    JSON.parse(json);
+  } catch (error) {
+    syntaxError = (error as Error).message;
+  }
+
+  async function submit(approve: boolean) {
+    setBusy(true);
+    setErrors([]);
+    setMessage(null);
+    try {
+      const response = await fetch(`${PUBLIC_BACKEND_URL}/api/v1/authoring/cases/${encodeURIComponent(caseId)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content: json, difficulty, approve }),
+      });
+      const result = (await response.json()) as { ok?: boolean; errors?: string[] };
+      if (!response.ok || !result.ok) {
+        setErrors(result.errors ?? [`Save failed (${response.status}).`]);
+        return;
+      }
+      if (approve) {
+        router.push("/");
+        router.refresh();
+      } else {
+        setMessage("Saved. The case is still pending.");
+        router.refresh();
+      }
+    } catch {
+      setErrors(["Could not reach the server."]);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="review-card">
+      <div className="review-level">
+        <div>
+          <span className="section-kicker">Difficulty level</span>
+          <p className="review-suggestion">
+            Suggested: <span className={`difficulty difficulty-${suggested.level}`}>{DIFFICULTY_LABEL[suggested.level]}</span>{" "}
+            {suggested.reason}
+          </p>
+        </div>
+        <div className="level-picker" role="radiogroup" aria-label="Difficulty level">
+          {LEVELS.map((level) => (
+            <button
+              key={level}
+              type="button"
+              role="radio"
+              aria-checked={difficulty === level}
+              className={`difficulty difficulty-${level} level-option ${difficulty === level ? "selected" : ""}`}
+              onClick={() => setDifficulty(level)}
+            >
+              {DIFFICULTY_LABEL[level]}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <label className="section-kicker" htmlFor="case-json">Case file (JSON)</label>
+      <textarea
+        id="case-json"
+        className={`case-json ${syntaxError ? "invalid" : ""}`}
+        value={json}
+        onChange={(event) => setJson(event.target.value)}
+        spellCheck={false}
+      />
+      <p className={`json-status ${syntaxError ? "invalid" : ""}`}>
+        {syntaxError ? `JSON syntax error: ${syntaxError}` : "JSON syntax OK. The schema is checked when you save."}
+      </p>
+
+      {errors.length > 0 && (
+        <div className="notice notice-error" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" />
+          </svg>
+          <div>
+            <strong>The case was not saved</strong>
+            <ul>{errors.slice(0, 12).map((error) => <li key={error}>{error}</li>)}</ul>
+          </div>
+        </div>
+      )}
+      {message && <p className="json-status">{message}</p>}
+
+      <div className="review-actions">
+        <button className="button button-quiet" disabled={busy || !!syntaxError} onClick={() => void submit(false)}>
+          Save draft
+        </button>
+        <button
+          className="button button-primary"
+          disabled={busy || !!syntaxError || !difficulty}
+          onClick={() => void submit(true)}
+          title={difficulty ? undefined : "Choose a difficulty level first"}
+        >
+          {status === "approved" ? "Save and keep approved" : "Approve case"}
+        </button>
+      </div>
+    </section>
+  );
+}

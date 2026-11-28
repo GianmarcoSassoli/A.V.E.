@@ -307,7 +307,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
             <span className={`difficulty difficulty-${scenario.difficulty}`}>
               {DIFFICULTY_LABEL[scenario.difficulty]}
             </span>
-            <span>{scenario.age} · <span className="capitalize">{scenario.sex}</span></span>
+            {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
+            <span>{scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span></span>
           </div>
         </div>
         <p className="intro-copy">

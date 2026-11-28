@@ -1,11 +1,26 @@
 """REST endpoints for the patient engine."""
 
+from datetime import datetime, timezone
+import json
+import logging
+import os
+from pathlib import Path
+import secrets
+import tempfile
 from typing import Any
 
-from flask import Blueprint, jsonify, request
+from flask import Blueprint, Response, jsonify, request, stream_with_context
+from pydantic import ValidationError
 
 from .cases import CaseRepository
 from .engine import PatientEngine
+from .llm import BudgetExceededError, OpenAICallError
+from .pipeline.anonymizer import PipelineError
+from .pipeline.run import run_pipeline_events
+from .pipeline.schema import DIFFICULTIES, CaseContent, format_issues
+
+UPLOAD_EXTENSIONS = {".pdf", ".txt"}
+log = logging.getLogger(__name__)
 
 api = Blueprint("api", __name__)
 cases = CaseRepository()
@@ -70,3 +85,115 @@ def respond():
             "meta": {"engine": result.engine},
         }
     )
+
+
+# ---------------------------------------------------------------------------
+# Clinical record upload -> pending case (teacher authoring)
+#
+# There is no login (out of scope): these endpoints return full case data, so
+# they live under /authoring and must not be linked from student pages.
+
+
+@api.post("/cases/uploads")
+def upload_record():
+    """Multipart field "file" (PDF or .txt). Streams newline-delimited JSON:
+    {"type": "step", "step": ...}, then {"type": "done", "caseId": ...} or {"type": "error", "message": ...}."""
+    upload = request.files.get("file")
+    if upload is None or not upload.filename:
+        return error_response("No file received.", 400)
+    extension = Path(upload.filename).suffix.lower()
+    if extension not in UPLOAD_EXTENSIONS:
+        return error_response("Only PDF and .txt files are supported.", 400)
+
+    # The original record only lives in a private temp folder for the duration of the run.
+    temp_dir = tempfile.mkdtemp(prefix="ave-record-")
+    temp_path = os.path.join(temp_dir, f"record-{secrets.token_hex(8)}{extension}")
+    upload.save(temp_path)
+    os.chmod(temp_path, 0o600)
+
+    def events():
+        try:
+            for event in run_pipeline_events(temp_path, cases.uploads):
+                yield json.dumps(event) + "\n"
+        except (PipelineError, BudgetExceededError, OpenAICallError, ValueError) as error:
+            yield json.dumps({"type": "error", "message": str(error)}) + "\n"
+        except Exception as error:  # noqa: BLE001
+            log.exception("Pipeline failed")
+            yield json.dumps({"type": "error", "message": f"Unexpected error while building the case: {error}"}) + "\n"
+        finally:
+            for name in os.listdir(temp_dir):
+                os.remove(os.path.join(temp_dir, name))
+            os.rmdir(temp_dir)
+
+    return Response(
+        stream_with_context(events()),
+        mimetype="application/x-ndjson",
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+    )
+
+
+def _summary(case_file) -> dict[str, Any]:
+    return {
+        "id": case_file.case_id,
+        "title": case_file.case.title,
+        "status": case_file.status,
+        "difficulty": case_file.difficulty,
+        "createdAt": case_file.created_at,
+    }
+
+
+@api.get("/authoring/cases")
+def list_uploaded_cases():
+    status = request.args.get("status")
+    items = [c for c in cases.uploads.list() if status in (None, c.status)]
+    return jsonify({"data": [_summary(c) for c in items]})
+
+
+@api.get("/authoring/cases/<string:case_id>")
+def get_uploaded_case(case_id: str):
+    case_file = cases.uploads.get(case_id)
+    if case_file is None:
+        return error_response("Case not found.", 404)
+    anonymized_text, report = cases.uploads.artifacts(case_id)
+    return jsonify({
+        "data": {
+            "caseFile": case_file.model_dump(mode="json"),
+            "anonymizedText": anonymized_text,
+            "report": report,
+        }
+    })
+
+
+@api.put("/authoring/cases/<string:case_id>")
+def save_uploaded_case(case_id: str):
+    """Body: {"content": "<case JSON as text>", "difficulty": "easy|medium|hard|null", "approve": bool}.
+    Saving keeps the status; approving makes the case playable. No OpenAI call."""
+    existing = cases.uploads.get(case_id)
+    if existing is None:
+        return jsonify({"errors": ["Case not found."]}), 404
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict) or not isinstance(payload.get("content"), str):
+        return jsonify({"errors": ["Missing case JSON."]}), 400
+
+    try:
+        raw = json.loads(payload["content"])
+    except json.JSONDecodeError as error:
+        return jsonify({"errors": [f"Invalid JSON: {error}"]}), 400
+    try:
+        content = CaseContent.model_validate(raw)
+    except ValidationError as error:
+        return jsonify({"errors": format_issues(error)}), 400
+
+    difficulty = payload.get("difficulty") if payload.get("difficulty") in DIFFICULTIES else None
+    approve = payload.get("approve") is True
+    if approve and difficulty is None:
+        return jsonify({"errors": ["Choose a difficulty level before approving."]}), 400
+
+    updated = existing.model_copy(update={
+        "case": content,
+        "difficulty": difficulty,
+        "status": "approved" if approve else existing.status,
+        "approved_at": datetime.now(timezone.utc).isoformat() if approve else existing.approved_at,
+    })
+    cases.uploads.save(updated)
+    return jsonify({"ok": True, "status": updated.status})

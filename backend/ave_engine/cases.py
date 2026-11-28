@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .pipeline.store import CaseStore
+
 DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.json"
 
 # The catalogue intentionally chooses one persona and difficulty for each card.
@@ -15,22 +17,48 @@ SCENARIO_SELECTION = (
 
 
 class CaseRepository:
-    def __init__(self, cases_file: Path = DEFAULT_CASES_FILE):
+    def __init__(self, cases_file: Path = DEFAULT_CASES_FILE, uploads: CaseStore | None = None):
         with cases_file.open(encoding="utf-8") as source:
             self._case_file: dict[str, Any] = json.load(source)
 
         self._scenarios = self._build_scenarios()
+        self.uploads = uploads or CaseStore()
 
     def list_scenarios(self) -> list[dict[str, Any]]:
-        """Return only information a student may see before an interview."""
-        return deepcopy(self._scenarios)
+        """Return only information a student may see before an interview:
+        the built-in selection plus uploaded cases a teacher approved."""
+        return deepcopy(self._scenarios) + self._uploaded_scenarios()
 
     def get_scenario(self, scenario_id: str) -> dict[str, Any] | None:
         scenario = next(
-            (item for item in self._scenarios if item["id"] == scenario_id),
+            (item for item in self.list_scenarios() if item["id"] == scenario_id),
             None,
         )
         return deepcopy(scenario) if scenario else None
+
+    def _uploaded_scenarios(self) -> list[dict[str, Any]]:
+        """Approved uploads only; pending cases are never playable."""
+        scenarios = []
+        for case_file in self.uploads.list():
+            if case_file.status != "approved" or case_file.difficulty is None:
+                continue
+            content = case_file.case
+            age_band = content.demographics.age_band
+            scenarios.append(
+                {
+                    "id": case_file.case_id,
+                    "caseId": case_file.case_id,
+                    "personaId": None,
+                    "difficulty": case_file.difficulty,
+                    "patientName": content.persona.name,
+                    "age": None,
+                    "ageLabel": "Age unknown" if age_band == "unknown" else f"{age_band} years",
+                    "sex": content.demographics.sex,
+                    "task": content.student_task,
+                    "uploaded": True,
+                }
+            )
+        return scenarios
 
     def get_case(self, case_id: str) -> dict[str, Any] | None:
         """Return a complete case for server-side engine use only."""
@@ -94,8 +122,10 @@ class CaseRepository:
                         "difficulty": difficulty,
                         "patientName": persona["name"],
                         "age": case["demographics"]["age"],
+                        "ageLabel": f'{case["demographics"]["age"]} years',
                         "sex": case["demographics"]["sex"],
                         "task": case["student_task"],
+                        "uploaded": False,
                     }
                 )
                 break

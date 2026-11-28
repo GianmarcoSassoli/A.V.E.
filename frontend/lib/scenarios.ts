@@ -1,31 +1,31 @@
 import type { Difficulty } from "@/lib/difficulty";
+import { backendGet } from "@/lib/backend";
 
+// Student-safe scenario summaries from the Flask API: the built-in selection
+// plus uploaded cases a teacher approved. Facts and answers stay in the backend.
 export type Scenario = {
   id: string;
   caseId: string;
-  personaId: string;
+  personaId: string | null;
   difficulty: Difficulty;
   patientName: string;
-  age: number;
+  age: number | null;
+  ageLabel: string;
   sex: string;
   task: string;
+  uploaded: boolean;
 };
 
-// Temporary single-case catalogue while D-ID owns the patient conversation.
-// The complete persona and clinical case are configured in D-ID Studio.
-export const SCENARIOS: Scenario[] = [
-  {
-    id: "cough-01-anxious-easy",
-    caseId: "cough-01",
-    personaId: "cough-01-anxious",
-    difficulty: "easy",
-    patientName: "Margaret Doyle",
-    age: 59,
-    sex: "female",
-    task: "Take a focused history from a 59-year-old woman with a cough and shortness of breath.",
-  },
-];
+export type PendingCase = { id: string; title: string; createdAt: string };
 
-export function getScenario(id: string): Scenario | undefined {
-  return SCENARIOS.find((scenario) => scenario.id === id);
+export async function getScenarios(): Promise<Scenario[]> {
+  return (await backendGet<Scenario[]>("/cases")) ?? [];
+}
+
+export async function getScenario(id: string): Promise<Scenario | null> {
+  return backendGet<Scenario>(`/cases/${encodeURIComponent(id)}`);
+}
+
+export async function getPendingCases(): Promise<PendingCase[]> {
+  return (await backendGet<PendingCase[]>("/authoring/cases?status=pending")) ?? [];
 }

@@ -25,3 +25,8 @@ __pycache__/
 *.py[cod]
 .pytest_cache/
 .coverage
+
+# Backend pipeline data (anonymized cases, reports), OpenAI usage log and cache
+backend/data/
+backend/logs/
+.cache/

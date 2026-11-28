@@ -7,6 +7,13 @@
       "runtimeArgs": ["run", "dev"],
       "cwd": "${workspaceFolder}/frontend",
       "port": 3000
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "bash",
+      "runtimeArgs": ["-c", ".venv/bin/python run.py"],
+      "cwd": "${workspaceFolder}/backend",
+      "port": 5001
     }
   ]
 }

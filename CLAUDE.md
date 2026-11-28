@@ -30,11 +30,14 @@ Read these before planning or building anything:
 - Frontend: Next.js 16 (App Router) + React 19 + TypeScript.
 - Avatar and voice: D-ID real-time agent via `@d-id/client-sdk` (WebRTC). The agent's LLM and persona are currently set in D-ID Studio.
 - Speech-to-text: browser Web Speech API (`frontend/lib/stt.ts`, swappable `SttEngine` interface).
-- Frontend config: `NEXT_PUBLIC_DID_AGENT_ID` and `NEXT_PUBLIC_DID_CLIENT_KEY` in `frontend/.env.local`. Only D-ID client keys may use the `NEXT_PUBLIC_` prefix.
-- Backend config: server secrets such as `OPENAI_API_KEY` and `DID_API_KEY` belong in `backend/.env` and must never be exposed to the browser.
+- Frontend config: `frontend/.env.local` holds `NEXT_PUBLIC_DID_AGENT_ID`, `NEXT_PUBLIC_DID_CLIENT_KEY`, `BACKEND_API_URL` and `NEXT_PUBLIC_BACKEND_API_URL`. Only D-ID client keys and the backend URL may use the `NEXT_PUBLIC_` prefix.
+- Backend config: server secrets such as `OPENAI_API_KEY` and `DID_API_KEY` belong in `backend/.env` (loaded at startup) and must never be exposed to the browser. Without `OPENAI_API_KEY` the backend refuses to start, unless `OPENAI_MOCK=1`.
 - Frontend: `cd frontend && npm install`; run with `npm run dev` (http://localhost:3000); check with `npm run build`.
-- Backend: `cd backend && python3 -m venv .venv`; install with `python -m pip install -r requirements.txt`; run with `python run.py` (http://localhost:5001).
+- Backend: `cd backend && scripts/setup.sh` (uv, Python 3.12, Presidio, spaCy models); run with `.venv/bin/python run.py` (http://localhost:5001).
 - The disclosure/consistency test set (MVP 9) still has to be built.
-- Frontend routes: `/` lists patients and `/interview/[id]` runs the interview. Both load student-safe scenario data from the Flask REST API through `frontend/lib/scenarios.ts`.
-- Full case records live only in `backend/cases/cases.json`. The Flask case endpoints must never expose facts, answers, diagnoses, tests, or other hidden case data to the browser.
+- Frontend routes: `/` lists patients, `/interview/[id]` runs the interview, `/review/[id]` is the teacher review of an uploaded case. All data comes from the Flask REST API (`frontend/lib/backend.ts`, `frontend/lib/scenarios.ts`).
+- Full case records live only in the backend: `backend/cases/cases.json` (built-in) and git-ignored `backend/data/cases/` (uploaded). The student endpoints (`/api/v1/cases`) must never expose facts, answers, diagnoses, tests, or other hidden case data. `/api/v1/authoring/*` returns full uploaded cases for the teacher review; there is no login, so never link it from student pages.
+- Every OpenAI call goes through `backend/ave_engine/llm` (budget guard, cache, retries, usage log, mock mode). Never import the `openai` SDK anywhere else. The client only accepts `AnonymizedText` (minted only by `backend/ave_engine/pipeline/local.py`) and system prompts loaded from `backend/ave_engine/prompts/*.md`.
+- Record → case pipeline: `backend/ave_engine/pipeline/run.py`. Steps 1–2 (extraction, Presidio anonymization) run locally; only `status: "approved"` uploaded cases are playable.
+- Test the pipeline with `OPENAI_MOCK=1` first; `cd backend && .venv/bin/python -m ave_engine.llm.usage` shows what real calls cost.
 - `frontend/app/api/talk/*` and `frontend/lib/did.ts` are the old rendered-MP4 path, unused by the page.

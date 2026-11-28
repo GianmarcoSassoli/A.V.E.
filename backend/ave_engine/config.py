@@ -8,6 +8,8 @@ import os
 class Settings:
     frontend_origins: frozenset[str]
     max_request_bytes: int = 16_384
+    max_case_json_bytes: int = 1_048_576
+    max_upload_bytes: int = 15 * 1_048_576
 
     @classmethod
     def from_environment(cls) -> "Settings":

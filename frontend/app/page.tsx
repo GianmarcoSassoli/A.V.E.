@@ -1,10 +1,22 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
+import { UploadRecordButton } from "@/components/UploadRecordButton";
 import { DIFFICULTY_HINT, DIFFICULTY_LABEL } from "@/lib/difficulty";
-import { SCENARIOS } from "@/lib/scenarios";
+import { getPendingCases, getScenarios, type PendingCase, type Scenario } from "@/lib/scenarios";
 
-export default function Home() {
-  const scenarios = SCENARIOS;
+// Patients come from the Flask API; approved uploads appear without a rebuild.
+export const dynamic = "force-dynamic";
+
+export default async function Home() {
+  let scenarios: Scenario[] = [];
+  let pending: PendingCase[] = [];
+  let backendError: string | null = null;
+  try {
+    [scenarios, pending] = await Promise.all([getScenarios(), getPendingCases()]);
+  } catch (error) {
+    backendError = error instanceof Error ? error.message : "The backend is not reachable.";
+  }
+
   return (
     <main className="app-shell">
       <header className="topbar">
@@ -25,6 +37,26 @@ export default function Home() {
         </p>
       </section>
 
+      <div className="list-toolbar">
+        <div>
+          <span className="section-kicker">Patients</span>
+          <h2>{scenarios.length} available</h2>
+        </div>
+        <UploadRecordButton />
+      </div>
+
+      {backendError && (
+        <div className="notice notice-warning" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
+          </svg>
+          <div>
+            <strong>Patients could not be loaded</strong>
+            <p>{backendError}</p>
+          </div>
+        </div>
+      )}
+
       <section className="case-grid" aria-label="Available patients">
         {scenarios.map((scenario) => (
           <Link key={scenario.id} className="case-card" href={`/interview/${scenario.id}`}>
@@ -33,10 +65,14 @@ export default function Home() {
                 {scenario.patientName
                   .split(" ")
                   .map((part) => part[0])
-                  .join("")}
+                  .join("")
+                  .slice(0, 3)}
               </span>
-              <span className={`difficulty difficulty-${scenario.difficulty}`}>
-                {DIFFICULTY_LABEL[scenario.difficulty]}
+              <span className="case-tags">
+                {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
+                <span className={`difficulty difficulty-${scenario.difficulty}`}>
+                  {DIFFICULTY_LABEL[scenario.difficulty]}
+                </span>
               </span>
             </div>
 
@@ -44,7 +80,7 @@ export default function Home() {
               <span className="section-kicker">Virtual patient</span>
               <h2>{scenario.patientName}</h2>
               <p className="case-demographics">
-                {scenario.age} years · <span className="capitalize">{scenario.sex}</span>
+                {scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span>
               </p>
               <p className="case-task">{scenario.task}</p>
             </div>
@@ -61,6 +97,21 @@ export default function Home() {
           </Link>
         ))}
       </section>
+
+      {pending.length > 0 && (
+        <section className="pending-list" aria-label="Cases awaiting review">
+          <span className="section-kicker">Awaiting teacher review</span>
+          <ul>
+            {pending.map((item) => (
+              <li key={item.id}>
+                <span>{item.title}</span>
+                <small>{new Date(item.createdAt).toLocaleString("en-GB")}</small>
+                <Link href={`/review/${item.id}`}>Review</Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <footer className="footer">
         <span>A.V.E. clinical simulation</span>

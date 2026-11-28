@@ -1,1 +1,9 @@
 Flask>=3.1,<4
+python-dotenv>=1.0
+openai>=2.0
+pydantic>=2.7,<3
+# Local record extraction and anonymization (no network)
+presidio-analyzer>=2.2.358
+presidio-anonymizer>=2.2.358
+pymupdf>=1.24
+spacy>=3.7,<4
