@@ -21,6 +21,7 @@ const CLIENT_KEY = process.env.NEXT_PUBLIC_DID_CLIENT_KEY ?? "";
 export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const managerRef = useRef<AgentManager | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
   const microphoneRef = useRef<MediaStream | null>(null);
 
@@ -57,7 +58,12 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     if (manager) await manager.disconnect().catch(() => undefined);
     managerRef.current = null;
 
-    if (videoRef.current) videoRef.current.srcObject = null;
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+      videoRef.current.removeAttribute("src");
+      videoRef.current.load();
+    }
     setConnection(configured ? "disconnected" : "not configured");
     setActivity("idle");
   }, [configured, releaseMicrophone]);
@@ -69,27 +75,47 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     };
   }, [releaseMicrophone]);
 
-  const connect = useCallback(async () => {
-    if (!configured) {
-      setError(
-        "Add NEXT_PUBLIC_DID_AGENT_ID and NEXT_PUBLIC_DID_CLIENT_KEY to .env.local, then restart the server.",
-      );
-      return;
-    }
-
-    setConnection("connecting");
-    setError(null);
-
-    try {
-      const did = await import("@d-id/client-sdk");
-      const manager = await did.createAgentManager(AGENT_ID, {
+  // Loads the agent's details (name, avatar thumbnail) without opening the
+  // real-time stream; connect() opens the stream later.
+  const createManager = useCallback(async () => {
+    const did = await import("@d-id/client-sdk");
+    // Talks/Clips streams only carry video while the agent speaks. In between we
+    // loop the agent's idle video so the patient keeps breathing and blinking.
+    const showLive = () => {
+      const video = videoRef.current;
+      if (!video || !streamRef.current) return;
+      video.removeAttribute("src");
+      video.loop = false;
+      video.muted = false;
+      video.srcObject = streamRef.current;
+      void video.play().catch(() => undefined);
+    };
+    const showIdle = () => {
+      const video = videoRef.current;
+      const idle = managerRef.current?.agent.idle_video;
+      if (!video || !idle) return;
+      video.srcObject = null;
+      video.src = idle;
+      video.loop = true;
+      video.muted = true;
+      void video.play().catch(() => undefined);
+    };
+    return did.createAgentManager(AGENT_ID, {
         auth: { type: "key", clientKey: CLIENT_KEY },
         callbacks: {
           onSrcObjectReady(stream) {
-            const video = videoRef.current;
-            if (!video) return;
-            video.srcObject = stream;
-            void video.play().catch(() => undefined);
+            streamRef.current = stream;
+            if (managerRef.current?.agent.avatar.type === "expressive") showLive();
+            else showIdle();
+          },
+          onVideoStateChange(state) {
+            if (state === did.StreamingState.Start) {
+              showLive();
+              setActivity("talking");
+            } else {
+              showIdle();
+              setActivity((current) => (current === "listening" ? current : "idle"));
+            }
           },
           onConnectionStateChange(state, reason) {
             if (state === "connected") setConnection("connected");
@@ -115,17 +141,60 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           },
         },
       });
+  }, []);
 
+  // Show the patient's avatar as soon as the page opens.
+  useEffect(() => {
+    if (!configured) return;
+    let cancelled = false;
+    createManager()
+      .then((manager) => {
+        if (cancelled || managerRef.current) return;
+        managerRef.current = manager;
+        setPoster(manager.agent.thumbnail || "");
+      })
+      .catch((caught) => {
+        if (!cancelled) {
+          setError(caught instanceof Error ? caught.message : "Could not load the patient from D-ID.");
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [configured, createManager]);
+
+  const connect = useCallback(async () => {
+    if (!configured) {
+      setError(
+        "Add NEXT_PUBLIC_DID_AGENT_ID and NEXT_PUBLIC_DID_CLIENT_KEY to .env.local, then restart the server.",
+      );
+      return;
+    }
+
+    setConnection("connecting");
+    setError(null);
+
+    try {
+      const manager = managerRef.current ?? (await createManager());
       managerRef.current = manager;
       setPoster(manager.agent.thumbnail || "");
       await manager.connect();
       setConnection("connected");
+
+      // The SDK never speaks the greeting itself. For our patients the greeting is
+      // the chief complaint, so the patient opens the consultation. Expressive (V4)
+      // agents may greet on their own, so skip those to avoid saying it twice.
+      const greeting = manager.agent.greetings?.[0];
+      if (greeting && manager.agent.avatar.type !== "expressive") {
+        setActivity("thinking");
+        await manager.speak({ type: "text", input: greeting });
+      }
     } catch (caught) {
       managerRef.current = null;
       setConnection("disconnected");
       setError(caught instanceof Error ? caught.message : "Could not connect to D-ID.");
     }
-  }, [configured]);
+  }, [configured, createManager]);
 
   const sendToAgent = useCallback(async (message: string) => {
     const cleanMessage = message.trim();
