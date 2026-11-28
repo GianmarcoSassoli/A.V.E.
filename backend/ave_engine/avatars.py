@@ -4,7 +4,7 @@ D-ID only animates and speaks the patient; OpenAI writes what the patient says
 (ave_engine/conversation.py), so the agents never use their own LLM.
 
 When a teacher approves a case, ensure_avatar() picks a stock D-ID presenter
-whose gender fits the patient and that no other case uses yet (or the presenter
+whose sex and apparent age fit the patient, preferring one no other case uses (or the presenter
 pinned for that sex and age group in backend/.env, if still unused), picks a voice
 by sex and age, creates the agent, then a client key restricted to that agent and
 to DID_ALLOWED_DOMAINS (default: FRONTEND_ORIGINS). The browser gets only the agent id and that client key.
@@ -16,6 +16,7 @@ CLI (from backend/):
     .venv/bin/python -m ave_engine.avatars --list       # show saved avatars
     .venv/bin/python -m ave_engine.avatars --presenters # list D-ID stock presenters
     .venv/bin/python -m ave_engine.avatars --fix-embed  # make saved agents usable from the browser
+    .venv/bin/python -m ave_engine.avatars --recreate CASE  # new face by the current rules (age, sex)
     .venv/bin/python -m ave_engine.avatars --voices elevenlabs              # list D-ID's ElevenLabs voices
     .venv/bin/python -m ave_engine.avatars --set-voice CASE elevenlabs ID   # speak a case with another voice
     .venv/bin/python -m ave_engine.avatars --set-voice CASE microsoft       # back to the agent's own voice
@@ -280,28 +281,85 @@ def _person(name: str | None) -> str:
     return re.split(r"[_\s]", (name or "").strip(), maxsplit=1)[0].casefold()
 
 
-def pick_presenter(presenters: list[dict[str, Any]], sex: str, used: set[str], seed: str) -> dict[str, Any]:
-    usable = [p for p in presenters if p.get("presenter_id") and p.get("is_streamable") is not False]
-    # Greenscreen presenters have no background and come as square or full-body
-    # portrait videos, so the patient panel shows a white void or cuts off the head.
-    # The others are 16:9 head-and-shoulders shots in a real room (home, office, lobby).
-    with_background = [p for p in usable if not p.get("is_greenscreen")]
-    usable = with_background or usable
+# D-ID's presenter list has no age, so the apparent age of each stock actor is
+# kept here (judged from the thumbnails, Nov 2026). Most actors look 20-45; the
+# only older faces are greenscreen-only head-and-shoulders shots, which the
+# patient panel shows fine (it keeps the head in view). Actors missing here count
+# as DEFAULT_APPARENT_AGE.
+APPARENT_AGE = {
+    # female
+    "alyssa": 22, "amber": 22, "lily": 25, "kayla": 28, "fiona": 30, "lana": 30,
+    "mary": 32, "anita": 33, "diana": 33, "ella": 45, "sophia": 50, "flora": 53,
+    # male
+    "eugene": 24, "dylan": 27, "rian": 27, "adam": 28, "jaimie": 22, "arran": 30,
+    "matt": 30, "alex": 30, "william": 32, "jack": 32, "joseph": 38, "frank": 40,
+    "darren": 45, "owen": 60,
+}
+DEFAULT_APPARENT_AGE = 30
+# Full-body greenscreen shots: in the 16:9 patient panel the patient is a small figure.
+FULL_BODY_ACTORS = {"benjamin", "ethan", "lucas"}
+# Ranking penalties, in years of age difference: a greenscreen shot (white background)
+# is a little worse than a room; reusing an actor another case already has is worse,
+# but better than a face decades too young.
+GREENSCREEN_PENALTY = 5
+REUSED_ACTOR_PENALTY = 15
+REUSED_PRESENTER_PENALTY = 30
+
+
+def patient_age(age: int | None, age_band: str | None) -> int | None:
+    """The patient's age, or the middle of an age band such as '80-89'."""
+    if age is not None:
+        return age
+    numbers = [int(n) for n in re.findall(r"\d+", age_band or "")]
+    if not numbers:
+        return None
+    return (numbers[0] + numbers[1]) // 2 if len(numbers) >= 2 else numbers[0]
+
+
+def apparent_age(presenter: dict[str, Any]) -> int:
+    return APPARENT_AGE.get(_person(presenter.get("name")), DEFAULT_APPARENT_AGE)
+
+
+def pick_presenter(
+    presenters: list[dict[str, Any]],
+    sex: str,
+    used: set[str],
+    seed: str,
+    target_age: int | None = None,
+) -> dict[str, Any]:
+    """Pick the stock presenter whose apparent age is closest to the patient's, of the
+    patient's sex, preferring a face no other case uses and a real room over greenscreen."""
+    usable = [
+        p for p in presenters
+        if p.get("presenter_id")
+        and p.get("is_streamable") is not False
+        and _person(p.get("name")) not in FULL_BODY_ACTORS
+    ]
     if sex in ("female", "male"):
         usable = [p for p in usable if p.get("gender") == sex]
     if not usable:
         raise AvatarError(f"D-ID has no stock presenter for sex '{sex}'.")
+
     # D-ID has the same actor in several outfits ("Adam" x12), so a face counts as
-    # used by its actor's name too. Reuse only when every face is taken.
+    # used by its actor's name too.
     used_people = {_person(p.get("name")) for p in presenters if p.get("presenter_id") in used}
-    fresh = (
-        [p for p in usable if p["presenter_id"] not in used and _person(p.get("name")) not in used_people]
-        or [p for p in usable if p["presenter_id"] not in used]
-        or usable
-    )
-    fresh.sort(key=lambda p: p["presenter_id"])
-    index = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(fresh)
-    return fresh[index]
+    target = target_age if target_age is not None else DEFAULT_APPARENT_AGE
+
+    def cost(p: dict[str, Any]) -> int:
+        value = abs(apparent_age(p) - target)
+        if p.get("is_greenscreen"):
+            value += GREENSCREEN_PENALTY
+        if p["presenter_id"] in used:
+            value += REUSED_PRESENTER_PENALTY
+        elif _person(p.get("name")) in used_people:
+            value += REUSED_ACTOR_PENALTY
+        return value
+
+    best = min(cost(p) for p in usable)
+    # Several outfits of the same actor tie; the case id picks one, so it is stable.
+    tied = sorted((p for p in usable if cost(p) == best), key=lambda p: p["presenter_id"])
+    index = int(hashlib.sha256(seed.encode()).hexdigest(), 16) % len(tied)
+    return tied[index]
 
 
 def allowed_domains() -> list[str]:
@@ -329,7 +387,10 @@ def ensure_avatar(store: AvatarStore, scenario: dict[str, Any]) -> dict[str, Any
         if preferred and preferred not in used:
             presenter = {"presenter_id": preferred, "name": None}
         else:
-            presenter = pick_presenter(list_presenters(), sex, used, scenario_id)
+            presenter = pick_presenter(
+                list_presenters(), sex, used, scenario_id,
+                patient_age(scenario.get("age"), scenario.get("ageBand")),
+            )
         voice_id = pick_voice(sex, group)
 
         agent_id = create_agent(f"A.V.E. {scenario['patientName']} ({scenario_id})", presenter["presenter_id"], voice_id)
@@ -372,6 +433,8 @@ def main() -> None:
     parser.add_argument("--list", action="store_true", help="show saved avatars")
     parser.add_argument("--presenters", action="store_true", help="list D-ID stock presenters")
     parser.add_argument("--fix-embed", action="store_true", help="turn on embed for every saved agent")
+    parser.add_argument("--recreate", metavar="CASE",
+                        help="give CASE a new avatar picked by the current rules, then delete its old D-ID agent")
     parser.add_argument("--voices", metavar="PROVIDER", help="list D-ID's voices of a provider, e.g. elevenlabs")
     parser.add_argument("--set-voice", nargs="+", metavar=("CASE", "PROVIDER"),
                         help="CASE elevenlabs VOICE_ID, or CASE microsoft to use the agent's own voice")
@@ -395,6 +458,29 @@ def main() -> None:
             parser.error("use: --set-voice CASE elevenlabs VOICE_ID, or --set-voice CASE microsoft")
         store.save(scenario_id, avatar)
         print(f"{scenario_id} speaks with {tts_voice(avatar)}")
+        return
+
+    if args.recreate:
+        scenario = CaseRepository(avatars=store).get_scenario(args.recreate)
+        if scenario is None:
+            parser.error(f"{args.recreate} is not a playable case.")
+        old = store.remove(args.recreate)
+        try:
+            avatar = ensure_avatar(store, scenario)
+        except AvatarError as error:
+            if old:
+                store.save(args.recreate, old)  # keep the old face rather than none
+            print(f"failed {args.recreate}: {error}")
+            return
+        if old and old.get("tts"):
+            avatar["tts"] = old["tts"]  # keep a temperament or hand-picked voice
+            store.save(args.recreate, avatar)
+        if old and old.get("agent_id"):
+            delete_agent_quietly(old["agent_id"])
+        print(
+            f"recreated {args.recreate}: agent {avatar['agent_id']} "
+            f"({old.get('presenter_name') if old else 'none'} -> {avatar.get('presenter_name') or avatar['presenter_id']})"
+        )
         return
 
     if args.fix_embed:
