@@ -7,7 +7,8 @@ of the persona the pipeline wrote. It sets:
   adds it to the case sheet and caps the intensity),
 - how that temperament sounds in words, what makes it worse and what calms it,
   so the student can de-escalate (that is part of the exercise),
-- the ElevenLabs voice and how expressive it is (avatars.apply_temperament_voice).
+- the ElevenLabs voice and how expressive it is (avatars.apply_temperament_voice);
+  a case without a temperament gets default_voice() by sex and age.
 
 The facts and the difficulty rules stay as they are: an angry or panicking
 patient still answers what is asked, through the emotion.
@@ -106,6 +107,36 @@ TEMPERAMENTS: dict[str, Preset] = {
         voices={"male": _ROGER, "female": _JESSICA}, stability=0.5,
     ),
 }
+
+
+# Without a temperament a case still speaks with an ElevenLabs stock voice, which
+# sounds far more human than the agent's own Microsoft voice: picked by sex and age
+# group (young < 40 <= middle < 60 <= older), with moderate expressiveness.
+DEFAULT_VOICES = {
+    ("female", "young"): _JESSICA,
+    ("female", "middle"): _SARAH,
+    ("female", "older"): _LILY,
+    ("male", "young"): _CHRIS,
+    ("male", "middle"): _ROGER,
+    ("male", "older"): _BILL,
+}
+DEFAULT_STABILITY = 0.5
+
+
+def age_group(age: int | None) -> str:
+    if age is None or age < 40:
+        return "young"
+    return "middle" if age < 60 else "older"
+
+
+def default_voice(sex: str | None, age: int | None) -> dict[str, Any]:
+    """The ElevenLabs voice ("tts" entry in avatars.json) of a case without a temperament."""
+    return {
+        "provider": "elevenlabs",
+        "voice_id": DEFAULT_VOICES.get((sex or "", age_group(age)), _RIVER),
+        "stability": DEFAULT_STABILITY,
+        "source": "default",
+    }
 
 
 def preset(temperament: str | None) -> Preset | None:

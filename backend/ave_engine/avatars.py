@@ -17,13 +17,15 @@ CLI (from backend/):
     .venv/bin/python -m ave_engine.avatars --presenters # list D-ID stock presenters
     .venv/bin/python -m ave_engine.avatars --fix-embed  # make saved agents usable from the browser
     .venv/bin/python -m ave_engine.avatars --recreate CASE  # new face by the current rules (age, sex)
+    .venv/bin/python -m ave_engine.avatars --apply-voices   # ElevenLabs voice for every saved avatar
     .venv/bin/python -m ave_engine.avatars --voices elevenlabs              # list D-ID's ElevenLabs voices
     .venv/bin/python -m ave_engine.avatars --set-voice CASE elevenlabs ID   # speak a case with another voice
     .venv/bin/python -m ave_engine.avatars --set-voice CASE microsoft       # back to the agent's own voice
 
-A case's voice override is saved as "tts" in avatars.json. speak() sends it with
-every line (emotion.py), so the agent itself keeps its Microsoft voice. A case's
-temperament (temperaments.py) sets it too, unless a voice was set by hand.
+A case's voice is saved as "tts" in avatars.json and speak() sends it with every
+line (emotion.py), so the agent itself keeps its Microsoft voice as a fallback.
+Every case speaks with ElevenLabs: its temperament's voice (temperaments.py), or
+without one a default voice for its sex and age; a voice set by hand wins.
 """
 
 from __future__ import annotations
@@ -137,24 +139,27 @@ def tts_voice(avatar: dict[str, Any] | None) -> dict[str, Any] | None:
     return None
 
 
-def apply_temperament_voice(store: AvatarStore, scenario_id: str, temperament: str | None, sex: str | None) -> None:
-    """Give a case the voice of its temperament. A voice set by hand (--set-voice) is kept;
-    with no temperament, a temperament voice is removed again (back to the agent's own)."""
-    from .temperaments import voice_for
+def apply_temperament_voice(
+    store: AvatarStore,
+    scenario_id: str,
+    temperament: str | None,
+    sex: str | None,
+    age: int | None = None,
+) -> None:
+    """Give a case the ElevenLabs voice of its temperament, or without one the default
+    ElevenLabs voice for its sex and age. A voice set by hand (--set-voice) is kept."""
+    from .temperaments import default_voice, voice_for
 
     avatar = store.get(scenario_id)
     if not avatar:
         return
     current = avatar.get("tts")
-    if isinstance(current, dict) and current.get("source") != "temperament":
+    if isinstance(current, dict) and current.get("source") not in ("temperament", "default"):
         return
-    voice = voice_for(temperament, sex)
+    voice = voice_for(temperament, sex) or default_voice(sex, age)
     if voice == current:
         return
-    if voice:
-        avatar["tts"] = voice
-    else:
-        avatar.pop("tts", None)
+    avatar["tts"] = voice
     store.save(scenario_id, avatar)
 
 
@@ -408,6 +413,12 @@ def ensure_avatar(store: AvatarStore, scenario: dict[str, Any]) -> dict[str, Any
             "voice_id": voice_id,
             "created_at": datetime.now(timezone.utc).isoformat(),
         }
+        # Speak with ElevenLabs from the start; a temperament replaces it (apply_temperament_voice).
+        from .temperaments import default_voice, voice_for
+
+        avatar["tts"] = voice_for(scenario.get("temperament"), sex) or default_voice(
+            sex, patient_age(scenario.get("age"), scenario.get("ageBand")),
+        )
         store.save(scenario_id, avatar)
         return avatar
 
@@ -433,6 +444,8 @@ def main() -> None:
     parser.add_argument("--list", action="store_true", help="show saved avatars")
     parser.add_argument("--presenters", action="store_true", help="list D-ID stock presenters")
     parser.add_argument("--fix-embed", action="store_true", help="turn on embed for every saved agent")
+    parser.add_argument("--apply-voices", action="store_true",
+                        help="give every saved avatar its temperament or default ElevenLabs voice (hand-set voices stay)")
     parser.add_argument("--recreate", metavar="CASE",
                         help="give CASE a new avatar picked by the current rules, then delete its old D-ID agent")
     parser.add_argument("--voices", metavar="PROVIDER", help="list D-ID's voices of a provider, e.g. elevenlabs")
@@ -458,6 +471,17 @@ def main() -> None:
             parser.error("use: --set-voice CASE elevenlabs VOICE_ID, or --set-voice CASE microsoft")
         store.save(scenario_id, avatar)
         print(f"{scenario_id} speaks with {tts_voice(avatar)}")
+        return
+
+    if args.apply_voices:
+        for scenario in CaseRepository(avatars=store).list_scenarios():
+            if not store.get(scenario["id"]):
+                continue
+            apply_temperament_voice(
+                store, scenario["id"], scenario.get("temperament"), scenario.get("sex"),
+                patient_age(scenario.get("age"), scenario.get("ageBand")),
+            )
+            print(f"{scenario['id']}: {tts_voice(store.get(scenario['id']))}")
         return
 
     if args.recreate:

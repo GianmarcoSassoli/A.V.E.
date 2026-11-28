@@ -13,7 +13,7 @@ from typing import Any
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 from pydantic import ValidationError
 
-from .avatars import AvatarError, apply_temperament_voice, delete_agent_quietly, ensure_avatar
+from .avatars import AvatarError, apply_temperament_voice, delete_agent_quietly, ensure_avatar, patient_age
 from .cases import CaseRepository
 from .conversation import ConversationError, PatientConversation, parse_history
 from .feedback import FeedbackCoach, FeedbackError, FeedbackModelError, parse_turns
@@ -306,8 +306,12 @@ def save_uploaded_case(case_id: str):
     avatar_error = None
     if approve:
         avatar_error = _create_avatar(case_id)
-    # The temperament picks the voice; an avatar that exists already switches right away.
-    apply_temperament_voice(cases.avatars, case_id, temperament, content.demographics.sex)
+    # The temperament (or, without one, the patient's sex and age) picks the ElevenLabs
+    # voice; an avatar that exists already switches right away.
+    apply_temperament_voice(
+        cases.avatars, case_id, temperament, content.demographics.sex,
+        patient_age(None, content.demographics.age_band),
+    )
     return jsonify({"ok": True, "status": updated.status, "avatarError": avatar_error})
 
 
