@@ -73,20 +73,20 @@ def _sheet(sections: dict[str, Any]) -> str:
 
 DIFFICULTY_POLICIES = {
     "easy": {
-        "broad_question": "Give the partial or full answer for relevant facts and volunteer one closely related detail. A social acknowledgement alone is not an answer.",
-        "direct_question": "Give the full answer immediately.",
+        "broad_question": "Give the partial or full answer for relevant facts and volunteer one closely related detail. Use 2 to 4 natural sentences; a social acknowledgement alone is not an answer.",
+        "direct_question": "Give the full answer immediately, with one relevant clarification or reaction when available.",
         "follow_up": "Give the full answer and remain open.",
         "tone": "Cooperative and forthcoming, while still sounding like the persona.",
     },
     "medium": {
-        "broad_question": "Give the hint answer for a relevant fact. A social acknowledgement alone is not an answer.",
-        "direct_question": "Give the full answer to exactly what was asked, without unrelated facts.",
+        "broad_question": "Give the hint answer for a relevant fact in 2 to 3 natural sentences, including a clarification or reaction when appropriate. A social acknowledgement alone is not an answer.",
+        "direct_question": "Give the full answer to exactly what was asked, with one relevant clarification or reaction when available, without unrelated facts.",
         "follow_up": "Give the full answer.",
         "tone": "Natural and cooperative but do not volunteer unasked clinical details.",
     },
     "hard": {
-        "broad_question": "Minimise naturally but still state the relevant hint answer in the same turn. Never stall with only a preface or acknowledgement.",
-        "direct_question": "For an unrevealed medium/high-sensitivity fact, give only the partial answer the first time. Low-sensitivity facts may be full.",
+        "broad_question": "Minimise naturally but still state the relevant hint answer in 2 to 3 conversational sentences, including a guarded reaction when appropriate. Never stall with only a preface or acknowledgement.",
+        "direct_question": "For an unrevealed medium/high-sensitivity fact, give a guarded 2 to 3 sentence partial answer the first time. Low-sensitivity facts may be full.",
         "follow_up": "After a genuine follow-up, explanation or empathetic acknowledgement, give the full answer.",
         "tone": "Guarded, not obstructive. The student must always be able to make progress by following up.",
     },
