@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { BrandLink } from "@/components/BrandLink";
 import { DifficultyFilter, countByLevel, filterHref, parseLevel } from "@/components/DifficultyFilter";
+import { ProgressStrip } from "@/components/ProgressStrip";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import { getScenarios, type Scenario } from "@/lib/scenarios";
-import { getSessions, scoreBand, type SessionSummary } from "@/lib/sessions";
+import { getProgress, getSessions, scoreBand, type Progress as ProgressData, type SessionSummary } from "@/lib/sessions";
 
 // Patients come from the Flask API; approved uploads appear without a rebuild.
 export const dynamic = "force-dynamic";
@@ -30,10 +31,17 @@ export default async function Home({
   let scenarios: Scenario[] = [];
   // Latest session per patient (the API lists newest first).
   const latest = new Map<string, SessionSummary>();
+  let progressData: ProgressData | null = null;
   let backendError: string | null = null;
   try {
-    const [allScenarios, sessions] = await Promise.all([getScenarios(), getSessions()]);
+    const [allScenarios, sessions, progressSummary] = await Promise.all([
+      getScenarios(),
+      getSessions(),
+      // The strip is extra: an older backend without /progress must not hide the patients.
+      getProgress().catch(() => null),
+    ]);
     scenarios = allScenarios;
+    progressData = progressSummary;
     for (const session of sessions) if (!latest.has(session.scenarioId)) latest.set(session.scenarioId, session);
   } catch (error) {
     backendError = error instanceof Error ? error.message : "The backend is not reachable.";
@@ -66,6 +74,14 @@ export default async function Home({
           Harder patients give away less and need more careful questions.
         </p>
       </section>
+
+      {progressData && progressData.sessionCount > 0 && (
+        <ProgressStrip
+          progress={progressData}
+          done={scenarios.filter(isCompleted).length}
+          total={scenarios.length}
+        />
+      )}
 
       <div className="list-toolbar">
         <div>
