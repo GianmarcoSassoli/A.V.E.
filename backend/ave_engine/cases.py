@@ -9,11 +9,10 @@ from .pipeline.store import CaseStore
 
 DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.json"
 
-# The catalogue intentionally chooses one persona and difficulty for each card.
-# Full clinical facts remain in the backend case file.
-SCENARIO_SELECTION = (
-    {"persona_id": "cough-01-anxious", "difficulty": "easy"},
-)
+# Playable cases are created through the authoring pipeline and provisioned
+# with their own D-ID agent when approved. No manually configured global agent
+# is included in the catalogue.
+SCENARIO_SELECTION: tuple[dict[str, str], ...] = ()
 
 
 class CaseRepository:
@@ -40,7 +39,13 @@ class CaseRepository:
         """Approved uploads only; pending cases are never playable."""
         scenarios = []
         for case_file in self.uploads.list():
-            if case_file.status != "approved" or case_file.difficulty is None:
+            avatar = self.uploads.get_avatar(case_file.case_id)
+            if (
+                case_file.status != "approved"
+                or case_file.difficulty is None
+                or not avatar
+                or avatar.get("status") != "ready"
+            ):
                 continue
             content = case_file.case
             age_band = content.demographics.age_band

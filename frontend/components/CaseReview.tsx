@@ -120,7 +120,11 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
           onClick={() => void submit(true)}
           title={difficulty ? undefined : "Choose a difficulty level first"}
         >
-          {status === "approved" ? "Save and keep approved" : "Approve case"}
+          {busy
+            ? "Creating avatar…"
+            : status === "approved"
+              ? "Save and update avatar"
+              : "Approve and create avatar"}
         </button>
       </div>
     </section>

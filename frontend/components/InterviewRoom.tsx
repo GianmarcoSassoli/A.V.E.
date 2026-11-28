@@ -7,6 +7,7 @@ import { getSttEngine, type SttEngine } from "@/lib/stt";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import type { Scenario } from "@/lib/scenarios";
 import { BrandLink } from "@/components/BrandLink";
+import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 
 type ConnectionStatus =
   | "not configured"
@@ -15,9 +16,6 @@ type ConnectionStatus =
   | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
 
-const AGENT_ID = process.env.NEXT_PUBLIC_DID_AGENT_ID ?? "";
-const CLIENT_KEY = process.env.NEXT_PUBLIC_DID_CLIENT_KEY ?? "";
-
 export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const managerRef = useRef<AgentManager | null>(null);
@@ -25,9 +23,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const sttRef = useRef<SttEngine | null>(null);
   const microphoneRef = useRef<MediaStream | null>(null);
 
-  const [connection, setConnection] = useState<ConnectionStatus>(
-    AGENT_ID && CLIENT_KEY ? "disconnected" : "not configured",
-  );
+  const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
   const [activity, setActivity] = useState<Activity>("idle");
   const agentName = scenario.patientName;
   const [poster, setPoster] = useState("");
@@ -36,7 +32,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const configured = Boolean(AGENT_ID && CLIENT_KEY);
+  const configured = true;
   const connected = connection === "connected";
   const listening = activity === "listening";
 
@@ -78,6 +74,20 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   // Loads the agent's details (name, avatar thumbnail) without opening the
   // real-time stream; connect() opens the stream later.
   const createManager = useCallback(async () => {
+    const response = await fetch(
+      `${PUBLIC_BACKEND_URL}/api/v1/cases/${encodeURIComponent(scenario.id)}/avatar`,
+      { cache: "no-store" },
+    );
+    const payload = (await response.json()) as {
+      data?: { agentId?: string; clientKey?: string };
+      error?: { message?: string };
+    };
+    if (!response.ok || !payload.data?.agentId || !payload.data.clientKey) {
+      throw new Error(payload.error?.message || "The patient avatar is not ready.");
+    }
+    const agentId = payload.data.agentId;
+    const clientKey = payload.data.clientKey;
+
     const did = await import("@d-id/client-sdk");
     // Talks/Clips streams only carry video while the agent speaks. In between we
     // loop the agent's idle video so the patient keeps breathing and blinking.
@@ -100,8 +110,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       video.muted = true;
       void video.play().catch(() => undefined);
     };
-    return did.createAgentManager(AGENT_ID, {
-        auth: { type: "key", clientKey: CLIENT_KEY },
+    return did.createAgentManager(agentId, {
+        auth: { type: "key", clientKey },
         callbacks: {
           onSrcObjectReady(stream) {
             streamRef.current = stream;
@@ -141,7 +151,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           },
         },
       });
-  }, []);
+  }, [scenario.id]);
 
   // Show the patient's avatar as soon as the page opens.
   useEffect(() => {

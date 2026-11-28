@@ -14,14 +14,14 @@ docs/       Challenge and product documentation
 ```
 
 ```text
-browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ──► OpenAI (only anonymized text)
+browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ──► OpenAI (anonymized case creation)
    │                                         │
-   └──► D-ID agent (avatar + conversation)   └──► local Presidio anonymizer, backend/data/cases
+   └──► per-case D-ID agent ◄────────────────┘ agent + prompt provisioning
 ```
 
-- **Patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`): the built-in case plus uploaded cases a teacher approved.
-- **Interview** (`/interview/[id]`): talks to the D-ID agent, whose LLM and persona are set in D-ID Studio. The chosen case does not drive the conversation yet.
-- **Upload clinical record** (button on `/`): the browser posts the file to Flask, which runs the pipeline and streams progress back. When it finishes, `/review/[id]` opens: the teacher edits the case JSON, picks a level (Easy/Medium/Hard) and approves. Approved cases appear in the list with an **Uploaded** badge.
+- **Patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`). Only approved cases with a ready D-ID agent appear.
+- **Interview** (`/interview/[id]`): fetches that case's domain-restricted D-ID credentials from Flask, then connects to its generated agent. D-ID's LLM uses the case and persona instructions compiled by Flask.
+- **Upload clinical record** (button on `/`): Flask anonymizes and structures the record. On `/review/[id]`, the teacher edits the JSON, chooses Easy/Medium/Hard, and approves. Approval automatically creates the D-ID agent, injects the patient prompt, and creates its browser client key.
 
 ## Quick start
 
@@ -37,7 +37,7 @@ scripts/setup.sh
 cp .env.example .env
 ```
 
-Put your `OPENAI_API_KEY` in `backend/.env` (or set `OPENAI_MOCK=1` to run without OpenAI). Then:
+Put the server-side `DID_API_KEY` in `backend/.env`. The backend selects a young, middle-aged or older female/male stock presenter from the reviewed demographics; every mapping and voice can be overridden there. Set `DID_ALLOWED_DOMAINS` to the frontend origins that may use generated agents. Put your `OPENAI_API_KEY` there for real record extraction, or use `OPENAI_MOCK=1` while developing. Then:
 
 ```bash
 cd backend
@@ -57,7 +57,7 @@ npm ci
 npm run dev
 ```
 
-Fill in the D-ID values in `frontend/.env.local`. The client key must be restricted to the agent and the allowed browser origins. Never put a D-ID account API key or an OpenAI key in a `NEXT_PUBLIC_` variable.
+The frontend environment contains only the Flask URLs. D-ID account credentials and generated agent credentials stay managed by Flask; do not put the D-ID account API key in the frontend.
 
 Open [http://localhost:3000](http://localhost:3000). Chrome or Edge provides the best browser speech-recognition support.
 
@@ -71,9 +71,14 @@ npm run build
 ## Current conversation flow
 
 ```text
-student text or browser speech recognition
+teacher approves case
+    → Flask compiles case + persona prompt
+    → Flask creates D-ID agent and scoped client key
+
+student selects case
+    → frontend fetches that case's D-ID credentials from Flask
     → D-ID agent's configured LLM and persona
     → streamed D-ID avatar response
 ```
 
-The Flask `/api/v1/respond` engine (keyword matching on the built-in cough case) and `OPENAI_MODEL_FAST` are there for the later case-driven patient. Complete case facts stay server-side so students cannot read them from the browser bundle.
+Complete case facts and D-ID account credentials stay server-side. The browser receives only a client key restricted to one agent and the configured frontend domains.

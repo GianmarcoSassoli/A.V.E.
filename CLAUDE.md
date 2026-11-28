@@ -28,16 +28,17 @@ Read these before planning or building anything:
 ## Tech stack
 - Monorepo layout: the Next.js app is in `frontend/`; the Flask patient-engine API is in `backend/`.
 - Frontend: Next.js 16 (App Router) + React 19 + TypeScript.
-- Avatar and voice: D-ID real-time agent via `@d-id/client-sdk` (WebRTC). The agent's LLM and persona are currently set in D-ID Studio.
+- Avatar and voice: D-ID real-time agents via `@d-id/client-sdk` (WebRTC). Flask automatically creates or updates one agent per approved case, with instructions compiled from the reviewed case and persona.
 - Speech-to-text: browser Web Speech API (`frontend/lib/stt.ts`, swappable `SttEngine` interface).
-- Frontend config: `frontend/.env.local` holds `NEXT_PUBLIC_DID_AGENT_ID`, `NEXT_PUBLIC_DID_CLIENT_KEY`, `BACKEND_API_URL` and `NEXT_PUBLIC_BACKEND_API_URL`. Only D-ID client keys and the backend URL may use the `NEXT_PUBLIC_` prefix.
-- Backend config: server secrets such as `OPENAI_API_KEY` and `DID_API_KEY` belong in `backend/.env` (loaded at startup) and must never be exposed to the browser. Without `OPENAI_API_KEY` the backend refuses to start, unless `OPENAI_MOCK=1`.
+- Frontend config: `frontend/.env.local` holds `BACKEND_API_URL` and `NEXT_PUBLIC_BACKEND_API_URL`. D-ID account credentials must never be stored in the frontend.
+- Backend config: `OPENAI_API_KEY` and `DID_API_KEY` belong in `backend/.env` (loaded at startup). D-ID presenter, voice and allowed client-key domains are configured there. Without `OPENAI_API_KEY` the backend refuses to start unless `OPENAI_MOCK=1`.
 - Frontend: `cd frontend && npm install`; run with `npm run dev` (http://localhost:3000); check with `npm run build`.
 - Backend: `cd backend && scripts/setup.sh` (uv, Python 3.12, Presidio, spaCy models); run with `.venv/bin/python run.py` (http://localhost:5001).
 - The disclosure/consistency test set (MVP 9) still has to be built.
 - Frontend routes: `/` lists patients, `/interview/[id]` runs the interview, `/review/[id]` is the teacher review of an uploaded case. All data comes from the Flask REST API (`frontend/lib/backend.ts`, `frontend/lib/scenarios.ts`).
 - Full case records live only in the backend: `backend/cases/cases.json` (built-in) and git-ignored `backend/data/cases/` (uploaded). The student endpoints (`/api/v1/cases`) must never expose facts, answers, diagnoses, tests, or other hidden case data. `/api/v1/authoring/*` returns full uploaded cases for the teacher review; there is no login, so never link it from student pages.
 - Every OpenAI call goes through `backend/ave_engine/llm` (budget guard, cache, retries, usage log, mock mode). Never import the `openai` SDK anywhere else. The client only accepts `AnonymizedText` (minted only by `backend/ave_engine/pipeline/local.py`) and system prompts loaded from `backend/ave_engine/prompts/*.md`.
-- Record → case pipeline: `backend/ave_engine/pipeline/run.py`. Steps 1–2 (extraction, Presidio anonymization) run locally; only `status: "approved"` uploaded cases are playable.
+- Record → case pipeline: `backend/ave_engine/pipeline/run.py`. Steps 1–2 (extraction, Presidio anonymization) run locally; approving a reviewed case provisions or updates its D-ID agent. Only approved cases with a `ready` avatar sidecar are playable.
+- D-ID provisioning: `backend/ave_engine/did.py`. It classifies the reviewed age band as young (<40), middle (40–59), or older (60+), selects a configured female/male presenter and voice, compiles the facts/persona/difficulty into agent instructions, creates a scoped client key, and stores identifiers in git-ignored `backend/data/cases/*.avatar.json`. Never call provisioning in loops or at server startup.
 - Test the pipeline with `OPENAI_MOCK=1` first; `cd backend && .venv/bin/python -m ave_engine.llm.usage` shows what real calls cost.
 - `frontend/app/api/talk/*` and `frontend/lib/did.ts` are the old rendered-MP4 path, unused by the page.

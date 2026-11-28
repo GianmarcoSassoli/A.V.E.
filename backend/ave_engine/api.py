@@ -13,6 +13,7 @@ from flask import Blueprint, Response, jsonify, request, stream_with_context
 from pydantic import ValidationError
 
 from .cases import CaseRepository
+from .did import DidClient, DidProvisioningError
 from .engine import PatientEngine
 from .llm import BudgetExceededError, OpenAICallError
 from .pipeline.anonymizer import PipelineError
@@ -25,6 +26,7 @@ log = logging.getLogger(__name__)
 api = Blueprint("api", __name__)
 cases = CaseRepository()
 engine = PatientEngine(cases)
+did = DidClient()
 
 
 def error_response(message: str, status: int):
@@ -47,6 +49,26 @@ def get_case(scenario_id: str):
     if scenario is None:
         return error_response("Case not found.", 404)
     return jsonify({"data": scenario})
+
+
+@api.get("/cases/<string:scenario_id>/avatar")
+def get_case_avatar(scenario_id: str):
+    scenario = cases.get_scenario(scenario_id)
+    if scenario is None:
+        return error_response("Case not found.", 404)
+    if not scenario.get("uploaded"):
+        return error_response("This built-in case uses the configured fallback avatar.", 404)
+    avatar = cases.uploads.get_avatar(scenario["caseId"])
+    if not avatar or avatar.get("status") != "ready":
+        return error_response("This case does not have a ready avatar.", 404)
+    response = jsonify({
+        "data": {
+            "agentId": avatar["agent_id"],
+            "clientKey": avatar["client_key"],
+        }
+    })
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 @api.post("/respond")
@@ -192,8 +214,42 @@ def save_uploaded_case(case_id: str):
     updated = existing.model_copy(update={
         "case": content,
         "difficulty": difficulty,
-        "status": "approved" if approve else existing.status,
-        "approved_at": datetime.now(timezone.utc).isoformat() if approve else existing.approved_at,
+        "status": "approved" if approve else "pending",
+        "approved_at": datetime.now(timezone.utc).isoformat() if approve else None,
     })
+
+    if approve:
+        existing_avatar = cases.uploads.get_avatar(case_id)
+        creating_avatar = not (
+            existing_avatar and isinstance(existing_avatar.get("agent_id"), str)
+        )
+        if creating_avatar:
+            cases.uploads.save_avatar(case_id, {"status": "provisioning"})
+        try:
+            if not creating_avatar and existing_avatar is not None:
+                avatar_selection = did.update(
+                    existing_avatar["agent_id"], content, difficulty
+                )
+                cases.uploads.save_avatar(case_id, {
+                    **existing_avatar,
+                    **avatar_selection.as_dict(),
+                    "status": "ready",
+                })
+            else:
+                provisioned = did.provision(case_id, content, difficulty)
+                cases.uploads.save_avatar(case_id, provisioned.as_dict())
+        except DidProvisioningError as error:
+            log.warning("D-ID provisioning failed for %s: %s", case_id, error)
+            if creating_avatar:
+                cases.uploads.save_avatar(case_id, {
+                    "status": "failed",
+                    "error": str(error),
+                })
+            return jsonify({"errors": [str(error)]}), 502
+
     cases.uploads.save(updated)
-    return jsonify({"ok": True, "status": updated.status})
+    return jsonify({
+        "ok": True,
+        "status": updated.status,
+        "avatarReady": bool(cases.uploads.get_avatar(case_id)) if approve else False,
+    })
