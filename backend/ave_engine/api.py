@@ -7,13 +7,15 @@ import os
 from pathlib import Path
 import secrets
 import tempfile
+import time
 from typing import Any
 
 from flask import Blueprint, Response, jsonify, request, stream_with_context
 from pydantic import ValidationError
 
+from .avatars import AvatarError, ensure_avatar
 from .cases import CaseRepository
-from .engine import PatientEngine
+from .conversation import ConversationError, PatientConversation, parse_history
 from .llm import BudgetExceededError, OpenAICallError
 from .pipeline.anonymizer import PipelineError
 from .pipeline.run import run_pipeline_events
@@ -24,7 +26,7 @@ log = logging.getLogger(__name__)
 
 api = Blueprint("api", __name__)
 cases = CaseRepository()
-engine = PatientEngine(cases)
+conversation = PatientConversation(cases)
 
 
 def error_response(message: str, status: int):
@@ -58,6 +60,7 @@ def respond():
     if not isinstance(payload, dict):
         return error_response("Request body must be a JSON object.", 400)
 
+    started = time.perf_counter()
     scenario_id = payload.get("scenario_id")
     message = payload.get("message")
 
@@ -71,18 +74,28 @@ def respond():
         return error_response("message must not exceed 2000 characters.", 400)
 
     try:
-        result = engine.respond(
-            scenario_id=scenario_id.strip(),
-            message=message.strip(),
-        )
+        history = parse_history(payload.get("history"))
+        result = conversation.reply(scenario_id.strip(), history, message.strip())
+    except ConversationError as error:
+        return error_response(str(error), 400)
     except KeyError:
         return error_response("Case not found.", 404)
+    except BudgetExceededError as error:
+        return error_response(str(error), 429)
+    except OpenAICallError as error:
+        return error_response(f"The patient could not answer: {error}", 502)
 
     return jsonify(
         {
             "scenario_id": scenario_id.strip(),
             "response": result.text,
-            "meta": {"engine": result.engine},
+            "meta": {
+                "engine": "openai",
+                "model": result.model,
+                "source": result.source,
+                "llm_ms": result.latency_ms,
+                "server_ms": round((time.perf_counter() - started) * 1000),
+            },
         }
     )
 
@@ -196,4 +209,31 @@ def save_uploaded_case(case_id: str):
         "approved_at": datetime.now(timezone.utc).isoformat() if approve else existing.approved_at,
     })
     cases.uploads.save(updated)
-    return jsonify({"ok": True, "status": updated.status})
+
+    # New case, new face: an approved case gets its own D-ID agent. The case stays
+    # approved if this fails (it then runs text-only); the teacher can retry.
+    avatar_error = None
+    if approve:
+        avatar_error = _create_avatar(case_id)
+    return jsonify({"ok": True, "status": updated.status, "avatarError": avatar_error})
+
+
+def _create_avatar(scenario_id: str) -> str | None:
+    scenario = cases.get_scenario(scenario_id)
+    if scenario is None:
+        return "The case is not playable yet."
+    try:
+        ensure_avatar(cases.avatars, scenario)
+    except AvatarError as error:
+        log.warning("Avatar for %s not created: %s", scenario_id, error)
+        return str(error)
+    return None
+
+
+@api.post("/authoring/avatars/<string:scenario_id>")
+def create_avatar(scenario_id: str):
+    """Create the D-ID avatar for a playable case (built-in or approved upload) if it has none."""
+    error = _create_avatar(scenario_id)
+    if error:
+        return error_response(error, 404 if error == "The case is not playable yet." else 502)
+    return jsonify({"ok": True, "data": cases.avatars.public(scenario_id)})

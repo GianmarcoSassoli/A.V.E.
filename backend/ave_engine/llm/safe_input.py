@@ -1,12 +1,17 @@
 """The only kinds of content the OpenAI client accepts.
 
-AnonymizedText cannot be built from a plain string. There are exactly two ways
-to get one:
+AnonymizedText cannot be built from a plain string. There are exactly three
+ways to get one:
   1. the local anonymizer (ave_engine/pipeline/local.py) mints it from the
      output of the Presidio step; it is the only importer of ANONYMIZER_MINT;
   2. AnonymizedText.from_model_output(), from a result the OpenAI client
      returned. The model only ever saw anonymized input, so its output is
-     anonymized too.
+     anonymized too;
+  3. the live interview (ave_engine/conversation.py) mints it with
+     CONVERSATION_MINT for the approved case sheet (built-in cases are
+     fictional; uploaded ones were built from anonymized text and reviewed by
+     a teacher) and the student's questions in a practice session. It is the
+     only importer of CONVERSATION_MINT.
 
 SystemPrompt can only be loaded from a file in ave_engine/prompts/, so record
 text can never end up in a system prompt.
@@ -20,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ANONYMIZER_MINT = object()
+CONVERSATION_MINT = object()
 _CLIENT_STAMP = object()
 PROMPTS_DIR = Path(__file__).resolve().parent.parent / "prompts"
 
@@ -38,8 +44,8 @@ class AnonymizedText:
 
     @classmethod
     def mint(cls, token: object, text: str) -> "AnonymizedText":
-        if token is not ANONYMIZER_MINT:
-            raise PermissionError("AnonymizedText can only be minted by the local anonymizer.")
+        if token is not ANONYMIZER_MINT and token is not CONVERSATION_MINT:
+            raise PermissionError("AnonymizedText can only be minted by the local anonymizer or the interview.")
         return cls._create(text)
 
     @classmethod

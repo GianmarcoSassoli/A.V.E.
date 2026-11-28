@@ -16,11 +16,11 @@ docs/       Challenge and product documentation
 ```text
 browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ──► OpenAI (only anonymized text)
    │                                         │
-   └──► D-ID agent (avatar + conversation)   └──► local Presidio anonymizer, backend/data/cases
+   └──► D-ID agent of this case (face + voice)  └──► local Presidio anonymizer, backend/data/cases, D-ID API (creates agents)
 ```
 
 - **Patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`): the built-in case plus uploaded cases a teacher approved.
-- **Interview** (`/interview/[id]`): talks to the D-ID agent, whose LLM and persona are set in D-ID Studio. The chosen case does not drive the conversation yet.
+- **Interview** (`/interview/[id]`): every question goes to Flask (`POST /api/v1/respond`), where OpenAI answers as the patient from the case sheet. The case's own D-ID agent then speaks and animates that answer. Each case has its own face: the backend creates a D-ID agent when a teacher approves a case. A case without one runs as text chat.
 - **Upload clinical record** (button on `/`): the browser posts the file to Flask, which runs the pipeline and streams progress back. When it finishes, `/review/[id]` opens: the teacher edits the case JSON, picks a level (Easy/Medium/Hard) and approves. Approved cases appear in the list with an **Uploaded** badge.
 
 ## Quick start
@@ -57,7 +57,7 @@ npm ci
 npm run dev
 ```
 
-Fill in the D-ID values in `frontend/.env.local`. The client key must be restricted to the agent and the allowed browser origins. Never put a D-ID account API key or an OpenAI key in a `NEXT_PUBLIC_` variable.
+There are no D-ID values in `frontend/.env.local`: put `DID_API_KEY` in `backend/.env` and the backend creates one agent per case, with a client key restricted to that agent and to `FRONTEND_ORIGINS`. For the built-in case, run `cd backend && .venv/bin/python -m ave_engine.avatars` once. Never put a D-ID account API key or an OpenAI key in a `NEXT_PUBLIC_` variable.
 
 Open [http://localhost:3000](http://localhost:3000). Chrome or Edge provides the best browser speech-recognition support.
 

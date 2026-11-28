@@ -57,6 +57,8 @@ class ChatRequest:
     temperature: float | None = None  # 0 makes the call deterministic and cacheable
     json_schema: dict[str, Any] | None = None  # {"name": ..., "schema": ...} for structured output
     max_output_tokens: int | None = None
+    # Extra system message after `system`, e.g. the case sheet of a live interview.
+    context: AnonymizedText | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -81,6 +83,8 @@ def _validate(request: ChatRequest) -> None:
         raise TypeError("system must be a SystemPrompt loaded from ave_engine/prompts/.")
     if not request.messages:
         raise ValueError("At least one message is required.")
+    if request.context is not None and not isinstance(request.context, AnonymizedText):
+        raise TypeError("context must be AnonymizedText.")
     for message in request.messages:
         if not isinstance(message.content, AnonymizedText):
             raise TypeError(
@@ -92,6 +96,7 @@ def _build_params(request: ChatRequest, settings: OpenAISettings) -> dict[str, A
     params: dict[str, Any] = {
         "model": request.model,
         "messages": [{"role": "system", "content": request.system.text}]
+        + ([{"role": "system", "content": request.context.text}] if request.context is not None else [])
         + [{"role": m.role, "content": m.content.text} for m in request.messages],
     }
     effort = settings.reasoning_effort

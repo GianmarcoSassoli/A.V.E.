@@ -4,7 +4,8 @@ Flask REST service with three parts:
 
 - **Case catalogue**: student-safe summaries of the built-in case (`cases/cases.json`) and of uploaded cases a teacher approved.
 - **Record → case pipeline**: turns an uploaded clinical record into a practice case (anonymized locally, structured by OpenAI, approved by a teacher).
-- **Patient engine** (`/respond`): simple topic matching over Margaret Doyle's prepared answers. It does not call an LLM or D-ID yet.
+- **Patient engine** (`/respond`): OpenAI (`OPENAI_MODEL_FAST`) answers as the patient from the case sheet (`ave_engine/conversation.py`, prompt `prompts/patient_conversation.md`). The diagnosis and test results are never sent. The browser sends the conversation history each turn.
+- **Avatars** (`ave_engine/avatars.py`): approving a case creates its own D-ID agent (an unused stock face matching the patient's sex, a voice by sex and age) and a client key restricted to that agent. Saved in `data/avatars.json`. `.venv/bin/python -m ave_engine.avatars` creates missing ones (e.g. for the built-in case); `--list` and `--presenters` inspect.
 
 ## Setup
 
@@ -113,7 +114,8 @@ All under `/api/v1`.
 | `GET /health` | Health check |
 | `GET /cases` | Student-visible cases: built-in selection + approved uploads. No facts, answers, diagnoses or test data. |
 | `GET /cases/:scenario_id` | One student-visible case |
-| `POST /respond` | `{"scenario_id", "message"}` → prepared answer (built-in cough case only) |
+| `POST /respond` | `{"scenario_id", "message", "history": [{"role": "user"\|"assistant", "content"}]}` → patient reply + timing (`meta.llm_ms`, `meta.server_ms`) |
+| `POST /authoring/avatars/<scenario_id>` | Create the case's D-ID agent if it has none |
 | `POST /cases/uploads` | Multipart `file` (PDF/.txt, max 15 MB). Streams NDJSON: `{"type":"step","step":…}` then `{"type":"done","caseId":…}` or `{"type":"error","message":…}` |
 | `GET /authoring/cases?status=pending` | Uploaded cases (id, title, status, level) |
 | `GET /authoring/cases/:id` | Full uploaded case file, anonymization report and anonymized text, for the teacher |
@@ -127,7 +129,8 @@ All under `/api/v1`.
 | --- | --- |
 | `ave_engine/api.py` | REST endpoints |
 | `ave_engine/cases.py` | Case catalogue (built-in + approved uploads) |
-| `ave_engine/engine.py` | Keyword-matching patient engine |
+| `ave_engine/conversation.py` | Live interview: OpenAI patient replies from the case sheet |
+| `ave_engine/avatars.py` | One D-ID agent per case (create, store, CLI) |
 | `ave_engine/llm/` | The only OpenAI client: config, budget guard, cache, retries, usage log, prices, `AnonymizedText` |
 | `ave_engine/pipeline/` | Record → case pipeline: anonymizer, schema, OpenAI steps, case store, CLI |
 | `ave_engine/prompts/` | System prompts for the pipeline |
