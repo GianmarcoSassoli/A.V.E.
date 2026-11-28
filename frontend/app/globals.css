@@ -694,6 +694,21 @@ a.button-primary {
   background: #edf7f4;
 }
 
+.spoken-word {
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+.spoken-word-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spoken-word {
+    transition: none;
+  }
+}
+
 .live-transcript {
   margin: 12px 0 10px;
   padding: 10px 12px;

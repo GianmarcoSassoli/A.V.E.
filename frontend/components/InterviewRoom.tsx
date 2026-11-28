@@ -9,11 +9,18 @@ import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 import type { Scenario } from "@/lib/scenarios";
 import { BrandLink } from "@/components/BrandLink";
 import FeedbackReportView from "@/components/FeedbackReport";
+import SpokenText, { DEFAULT_MS_PER_CHAR, measuredMsPerChar, speechChars } from "@/components/SpokenText";
+import { createVoiceMeter, type VoiceMeter } from "@/lib/voiceMeter";
 import { fetchFeedback, type FeedbackState, type FeedbackTurn } from "@/lib/feedback";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
-type ChatMessage = { id: string; role: "user" | "assistant"; content: string };
+/** How a patient reply is shown while the avatar says it: hidden until the voice starts,
+ * then word by word in step with it. A message without `speech` is shown in full. */
+type Speech =
+  | { phase: "waiting"; rate: number; msPerChar: number }
+  | { phase: "speaking"; rate: number; msPerChar: number; startedAt: number };
+type ChatMessage = { id: string; role: "user" | "assistant"; content: string; speech?: Speech };
 /** Per-turn timing retained in the console for diagnostics. */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
 /** Emotion and intensity returned by the backend for voice delivery. */
@@ -28,6 +35,17 @@ type RespondResult = {
   meta?: { llm_ms: number; server_ms: number; source: string };
   error?: { message: string };
 };
+
+/** Show a reply in full if the avatar has not started saying it after this long. */
+const SPEECH_START_TIMEOUT_MS = 10_000;
+
+/** The speaking rate of an emotional voice (Microsoft sends it as e.g. "1.08"), or 1. */
+function voiceRate(voice?: TtsProvider | null): number {
+  const rate = Number.parseFloat(
+    (voice as { voiceConfig?: { rate?: string } } | null | undefined)?.voiceConfig?.rate ?? "",
+  );
+  return Number.isFinite(rate) && rate > 0 ? rate : 1;
+}
 
 let messageCounter = 0;
 const nextId = () => `m${++messageCounter}`;
@@ -93,9 +111,80 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setMessages(messagesRef.current);
   }, []);
 
+  const updateMessage = useCallback((id: string, update: (message: ChatMessage) => ChatMessage) => {
+    messagesRef.current = messagesRef.current.map((message) => (message.id === id ? update(message) : message));
+    setMessages(messagesRef.current);
+  }, []);
+
+  // In voice mode a reply appears with the patient's voice, not before it: it waits
+  // hidden until the avatar starts talking, then comes in word by word.
+  const pendingSpeechRef = useRef<string | null>(null);
+  const speakingRef = useRef<string | null>(null);
+  const speechTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The avatar's audio, which the reply text follows while it is spoken. */
+  const meterRef = useRef<VoiceMeter | null>(null);
+  /** The patient's speaking pace at normal rate, learnt from each reply this session. */
+  const paceRef = useRef(DEFAULT_MS_PER_CHAR);
+
+  const clearSpeechTimeout = useCallback(() => {
+    if (speechTimeoutRef.current) clearTimeout(speechTimeoutRef.current);
+    speechTimeoutRef.current = null;
+  }, []);
+
+  /** Show the reply `id` in full. */
+  const revealMessage = useCallback((id: string) => {
+    updateMessage(id, (message) => {
+      if (!message.speech) return message;
+      const { speech: _speech, ...shown } = message;
+      return shown;
+    });
+  }, [updateMessage]);
+
+  /** The avatar started talking: the waiting reply starts coming in. */
+  const startSpeech = useCallback(() => {
+    const id = pendingSpeechRef.current;
+    if (!id) return;
+    pendingSpeechRef.current = null;
+    speakingRef.current = id;
+    clearSpeechTimeout();
+    meterRef.current?.reset();
+    const startedAt = performance.now();
+    updateMessage(id, (message) =>
+      message.speech ? { ...message, speech: { ...message.speech, phase: "speaking", startedAt } } : message,
+    );
+  }, [clearSpeechTimeout, updateMessage]);
+
+  /** The avatar stopped talking: whatever is still hidden of its reply appears. */
+  const endSpeech = useCallback(() => {
+    const id = speakingRef.current;
+    if (!id) return;
+    speakingRef.current = null;
+    // Learn the voice's real pace for the next replies.
+    const message = messagesRef.current.find((candidate) => candidate.id === id);
+    const meter = meterRef.current;
+    if (message?.speech && meter) {
+      const chars = speechChars(message.content);
+      const voicedMs = meter.voicedMs();
+      paceRef.current = measuredMsPerChar(paceRef.current, voicedMs * message.speech.rate, chars);
+      console.info("[speech pace]", { chars, voicedMs: Math.round(voicedMs), msPerChar: Math.round(paceRef.current) });
+    }
+    revealMessage(id);
+  }, [revealMessage]);
+
+  /** Show every reply in full now (a failed voice, a new question, a lost connection). */
+  const flushSpeech = useCallback(() => {
+    clearSpeechTimeout();
+    for (const ref of [pendingSpeechRef, speakingRef]) {
+      if (ref.current) revealMessage(ref.current);
+      ref.current = null;
+    }
+  }, [clearSpeechTimeout, revealMessage]);
+
   const disconnect = useCallback(async () => {
     sttRef.current?.stop();
     sttRef.current = null;
+    meterRef.current?.close();
+    meterRef.current = null;
 
     const manager = managerRef.current;
     managerRef.current = null;
@@ -122,6 +211,9 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     endedRef.current = false;
     return () => {
       endedRef.current = true;
+      if (speechTimeoutRef.current) clearTimeout(speechTimeoutRef.current);
+      meterRef.current?.close();
+      meterRef.current = null;
       sttRef.current?.stop();
       sttRef.current = null;
       void managerRef.current?.disconnect();
@@ -170,6 +262,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         onSrcObjectReady(stream) {
           streamRef.current = stream;
           attachLive(stream);
+          meterRef.current?.close();
+          meterRef.current = createVoiceMeter(stream);
           // The page-load effect normally starts the idle loop; cover the case where
           // the student started talking before it finished.
           const idleVideo = videoRef.current;
@@ -185,9 +279,11 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           if (state === did.StreamingState.Start) {
             showLive();
             markSpeaking();
+            startSpeech();
             setActivity("talking");
           } else {
             showIdle();
+            endSpeech();
             setActivity((current) => (current === "listening" ? current : "idle"));
           }
         },
@@ -195,6 +291,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           if (state === "connected") setConnection("connected");
           if (["closed", "completed", "disconnected", "fail"].includes(state)) {
             liveRef.current = null;
+            flushSpeech();
             setConnection("disconnected");
             setActivity("idle");
           }
@@ -205,9 +302,13 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         onAgentActivityStateChange(state) {
           if (state === "TALKING") {
             markSpeaking();
+            startSpeech();
             setActivity("talking");
           } else if (state === "LOADING") setActivity("thinking");
-          else setActivity((current) => (current === "listening" ? current : "idle"));
+          else {
+            endSpeech();
+            setActivity((current) => (current === "listening" ? current : "idle"));
+          }
         },
         onError(sdkError) {
           const message = sdkError.message || "The D-ID SDK reported an error.";
@@ -217,7 +318,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         },
       },
     });
-  }, [avatar]);
+  }, [avatar, endSpeech, flushSpeech, startSpeech]);
 
   // Show the patient's avatar and connect to it as soon as the page opens.
   useEffect(() => {
@@ -274,11 +375,12 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   }, [createManager]);
 
   /** Make the avatar say `line`, in the emotional `voice` when given. Waits for the D-ID
-   * connection only if it is not open yet. Without an avatar the reply is text only. */
-  const speak = useCallback(async (line: string, voice?: TtsProvider | null) => {
+   * connection only if it is not open yet. Without an avatar the reply is text only.
+   * Returns whether the avatar was asked to speak. */
+  const speak = useCallback(async (line: string, voice?: TtsProvider | null): Promise<boolean> => {
     if (!avatar) {
       setActivity("idle");
-      return;
+      return false;
     }
     setActivity("thinking");
     let manager: AgentManager;
@@ -289,12 +391,12 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       setError(`The patient's video could not connect, so the answer is shown as text only. ${
         caught instanceof Error ? caught.message : ""
       }`.trim());
-      return;
+      return false;
     }
-    if (endedRef.current) return;
+    if (endedRef.current) return false;
     if (!voice) {
       await manager.speak({ type: "text", input: line });
-      return;
+      return true;
     }
     try {
       await manager.speak({ type: "text", input: line, provider: voice });
@@ -303,6 +405,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       console.warn("D-ID rejected the emotional voice, speaking plainly instead.", voice, caught);
       await manager.speak({ type: "text", input: line });
     }
+    return true;
   }, [avatar, startLive]);
 
   /** Like a real consultation, the student speaks first: start connecting D-ID in the
@@ -351,6 +454,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     const cleanMessage = message.trim();
     if (!cleanMessage || endedRef.current) return;
 
+    // A question asked while the patient is still talking shows the earlier reply in full.
+    flushSpeech();
     const history = messagesRef.current.map(({ role, content }) => ({ role, content }));
 
     setTranscript(cleanMessage);
@@ -382,15 +487,37 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         replyMs: Math.round(performance.now() - started),
       };
       turnStartRef.current = avatar ? started : null;
-      pushMessage({ id: nextId(), role: "assistant", content: result.response });
-      await speak(result.response, result.voice);
+      const replyId = nextId();
+      if (avatar) {
+        const rate = voiceRate(result.voice);
+        // Voice mode: the reply stays hidden until the avatar starts saying it.
+        pendingSpeechRef.current = replyId;
+        pushMessage({
+          id: replyId,
+          role: "assistant",
+          content: result.response,
+          speech: { phase: "waiting", rate, msPerChar: paceRef.current / rate },
+        });
+      } else {
+        pushMessage({ id: replyId, role: "assistant", content: result.response });
+      }
+      const spoken = await speak(result.response, result.voice);
+      if (!spoken) flushSpeech();
+      else if (pendingSpeechRef.current === replyId) {
+        // Never leave a reply hidden if the avatar does not start talking.
+        clearSpeechTimeout();
+        speechTimeoutRef.current = setTimeout(() => {
+          if (pendingSpeechRef.current === replyId) flushSpeech();
+        }, SPEECH_START_TIMEOUT_MS);
+      }
     } catch (caught) {
+      flushSpeech();
       if (endedRef.current) return;
       turnStartRef.current = null;
       setActivity("idle");
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
     }
-  }, [avatar, pushMessage, scenario.id, speak]);
+  }, [avatar, clearSpeechTimeout, flushSpeech, pushMessage, scenario.id, speak]);
 
   const startListening = useCallback(() => {
     setError(null);
@@ -461,6 +588,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     endedRef.current = true;
     interviewSessionRef.current = null;
     turnStartRef.current = null;
+    flushSpeech();
     const turns: FeedbackTurn[] = messagesRef.current.map(({ role, content }) => ({
       role: role === "user" ? "student" : "patient",
       text: content,
@@ -471,7 +599,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setEnded(turns);
     if (turns.some((turn) => turn.role === "student")) void requestFeedback(turns);
     else setFeedback({ status: "empty" });
-  }, [disconnect, requestFeedback]);
+  }, [disconnect, flushSpeech, requestFeedback]);
 
   const retryFeedback = useCallback(() => {
     if (ended) void requestFeedback(ended);
@@ -685,7 +813,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               >
                 {messages.length > 0 ? (
                   <div className="messages">
-                    {messages.map((message) => (
+                    {messages.map((message) => message.speech?.phase === "waiting" ? null : (
                       <article className={`message message-${message.role ?? "assistant"}`} key={message.id}>
                         <div className="message-author">
                           <span className="message-avatar">
@@ -693,7 +821,16 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                           </span>
                           <strong>{message.role === "user" ? "You" : agentName}</strong>
                         </div>
-                        <p>{message.content}</p>
+                        {message.speech?.phase === "speaking" ? (
+                          <SpokenText
+                            text={message.content}
+                            startedAt={message.speech.startedAt}
+                            msPerChar={message.speech.msPerChar}
+                            meter={meterRef.current}
+                          />
+                        ) : (
+                          <p>{message.content}</p>
+                        )}
                       </article>
                     ))}
                   </div>
