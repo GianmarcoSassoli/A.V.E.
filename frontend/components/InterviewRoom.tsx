@@ -46,6 +46,8 @@ type RespondResult = {
 
 /** Show a reply in full if the avatar has not started saying it after this long. */
 const SPEECH_START_TIMEOUT_MS = 10_000;
+/** Relative height of each equalizer bar at full loudness, tallest in the middle. */
+const EQUALIZER_SHAPE = [0.45, 0.7, 0.9, 1, 0.9, 0.7, 0.45];
 
 /** The speaking rate of an emotional voice (Microsoft sends it as e.g. "1.08"), or 1. */
 function voiceRate(voice?: TtsProvider | null): number {
@@ -71,8 +73,9 @@ function heardPart(line: string, chars: number): string | null {
   return `${words.slice(0, Math.max(1, count)).join(" ").replace(/[\s,.;:!?…-]+$/, "")}—`;
 }
 
+// The time prefix keeps ids unique when hot reload resets the counter mid-conversation.
 let messageCounter = 0;
-const nextId = () => `m${++messageCounter}`;
+const nextId = () => `m${Date.now().toString(36)}-${++messageCounter}`;
 
 // OpenAI (through the Flask backend) writes every patient reply. D-ID only animates
 // and speaks it: each case has its own D-ID agent (face + voice), served with the case.
@@ -121,8 +124,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [micOn, setMicOn] = useState(false);
   /** Microphone level for the meter, 0-1, and whether it counts as a close voice. */
   const [micLevel, setMicLevel] = useState({ value: 0, voice: false });
-  /** Last turn's timing, shown under the patient: the reply text, then the voice starting. */
-  const [timing, setTiming] = useState<{ replyMs: number; voiceMs: number | null } | null>(null);
   const [poster, setPoster] = useState("");
   const [liveVisible, setLiveVisible] = useState(false);
   const [transcript, setTranscript] = useState("");
@@ -344,7 +345,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       if (latencyRef.current) {
         latencyRef.current = { ...latencyRef.current, speakingMs };
         console.info("[turn timing]", latencyRef.current);
-        setTiming({ replyMs: latencyRef.current.replyMs, voiceMs: speakingMs });
       }
     };
     return did.createAgentManager(avatar.agentId, {
@@ -605,7 +605,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         replyMs: Math.round(performance.now() - started),
       };
       turnStartRef.current = avatar ? started : null;
-      setTiming({ replyMs: latencyRef.current.replyMs, voiceMs: null });
       const replyId = nextId();
       if (avatar) {
         const rate = voiceRate(result.voice);
@@ -817,7 +816,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setEnded(null);
     setFeedback({ status: "loading" });
     latencyRef.current = null;
-    setTiming(null);
     silencedRef.current = false;
     speakingLineRef.current = null;
     if (liveVideoRef.current) liveVideoRef.current.muted = false;
@@ -966,44 +964,40 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                 )}
               </div>
 
-              {timing && (
-                <p className="turn-timing" title="Time from the end of your question to the reply text, and to the patient's voice starting">
-                  Last reply: text {(timing.replyMs / 1000).toFixed(1)} s
-                  {avatar && <> · voice {timing.voiceMs === null ? "…" : `${(timing.voiceMs / 1000).toFixed(1)} s`}</>}
-                </p>
-              )}
               <div className="patient-actions">
-                <button
-                  className={`button talk-button ${micOn ? "recording" : ""}`}
-                  onClick={toggleMic}
-                  disabled={avatarLoading}
-                  aria-pressed={micOn}
-                >
-                  <span className="mic-icon" aria-hidden="true">
-                    {micOn ? (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6M4 4l16 16" /></svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
-                    )}
-                  </span>
-                  <span>
-                    <strong>{micOn ? "Mute microphone" : hasStudentTurn ? "Turn microphone on" : "Start talking"}</strong>
-                    <small>
-                      {micOn
-                        ? "Just talk. Pause to let the patient answer, speak to interrupt."
-                        : "Tap once, then talk freely"}
-                    </small>
-                  </span>
-                  {micOn && (
-                    <span
-                      className={`mic-meter ${micLevel.voice ? "voice" : ""}`}
+                {micOn ? (
+                  <div className="mic-controls">
+                    <div
+                      className={`mic-equalizer ${micLevel.voice ? "voice" : ""}`}
+                      role="status"
                       title={micLevel.voice ? "Hearing your voice" : "Too quiet or too far: speak closer to the microphone"}
-                      aria-hidden="true"
                     >
-                      <span style={{ height: `${Math.round(micLevel.value * 100)}%` }} />
+                      <span className="mic-icon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
+                      </span>
+                      <span className="mic-bars" aria-hidden="true">
+                        {EQUALIZER_SHAPE.map((weight, index) => (
+                          <span key={index} style={{ height: `${Math.round(12 + 88 * micLevel.value * weight)}%` }} />
+                        ))}
+                      </span>
+                      <small>{micLevel.voice ? "Hearing you" : "Listening…"}</small>
+                    </div>
+                    <button className="button mic-off-button" onClick={toggleMic} title="Turn the microphone off">
+                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6M4 4l16 16" /></svg>
+                      Mic off
+                    </button>
+                  </div>
+                ) : (
+                  <button className="button talk-button" onClick={toggleMic} disabled={avatarLoading}>
+                    <span className="mic-icon" aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
                     </span>
-                  )}
-                </button>
+                    <span>
+                      <strong>{hasStudentTurn ? "Turn microphone on" : "Start talking"}</strong>
+                      <small>Tap once, then talk freely</small>
+                    </span>
+                  </button>
+                )}
                 {(sessionOpen || hasStudentTurn) && (
                   <button className="button button-quiet" onClick={endSession}>
                     End session

@@ -420,6 +420,7 @@ a:focus-visible {
 .patient-actions {
   display: flex;
   align-items: stretch;
+  justify-content: space-between;
   gap: 10px;
   margin-top: 16px;
 }
@@ -490,7 +491,7 @@ a.button-primary {
 }
 
 .talk-button {
-  flex: 1;
+  flex: 0 1 auto;
   justify-content: flex-start;
   min-height: 60px;
   padding: 8px 16px 8px 10px;
@@ -502,11 +503,6 @@ a.button-primary {
 
 .talk-button:hover:not(:disabled) {
   background: var(--teal-dark);
-}
-
-.talk-button.recording {
-  background: var(--red);
-  box-shadow: 0 7px 18px rgb(184 69 69 / 19%);
 }
 
 .talk-button > span:last-child {
@@ -2880,35 +2876,69 @@ button.level-chip:disabled:hover {
   font-weight: 600;
 }
 
-/* Microphone level: fills with loudness, turns solid when it counts as a close voice */
-.mic-meter {
-  position: relative;
-  flex: none;
-  width: 8px;
-  height: 34px;
-  margin-left: auto;
-  overflow: hidden;
+/* Microphone equalizer: shown in place of the talk button while the mic is open.
+   Bars grow with loudness and turn teal when it counts as a close voice. */
+.mic-equalizer {
+  display: inline-flex;
+  min-height: 60px;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px 8px 10px;
+  border-radius: 12px;
+  background: #edf1ef;
+  color: var(--navy-soft);
+}
+
+.mic-equalizer .mic-icon {
+  background: rgb(8 127 116 / 10%);
+  color: var(--teal);
+}
+
+.mic-equalizer .mic-icon svg {
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.mic-bars {
+  display: flex;
+  height: 30px;
+  align-items: center;
+  gap: 4px;
+}
+
+.mic-bars > span {
+  width: 5px;
   border-radius: 999px;
-  background: rgb(255 255 255 / 22%);
+  background: #b9c6c2;
+  transition: height 80ms linear, background 150ms ease;
 }
 
-.mic-meter > span {
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
-  border-radius: inherit;
-  background: rgb(255 255 255 / 55%);
-  transition: height 80ms linear;
+.mic-equalizer.voice .mic-bars > span {
+  background: var(--teal);
 }
 
-.mic-meter.voice > span {
-  background: #fff;
+.mic-equalizer small {
+  min-width: 72px;
+  font-size: 0.72rem;
+  font-weight: 600;
 }
 
-.turn-timing {
-  margin: 10px 0 0;
-  color: var(--muted);
-  font-size: 0.74rem;
-  font-variant-numeric: tabular-nums;
+.mic-controls {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.mic-off-button {
+  min-height: 60px;
+  padding: 0 14px;
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: 0.78rem;
+}
+
+.mic-off-button:hover:not(:disabled) {
+  background: #f6dada;
 }
