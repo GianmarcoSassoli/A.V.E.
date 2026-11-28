@@ -571,7 +571,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     flushSpeech();
     const history = messagesRef.current.map(({ role, content }) => ({ role, content }));
 
-    setTranscript(cleanMessage);
+    // The question is in the conversation now; the live box is only for words being heard.
+    setTranscript("");
     const messageId = nextId();
     pushMessage({ id: messageId, role: "user", content: cleanMessage });
     setActivity("thinking");
@@ -1069,8 +1070,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               {transcript && (
                 <div className="live-transcript">
                   <span className="transcript-label">
-                    {micOn && activity === "listening" && <span className="live-dot" />}
-                    {micOn && activity === "listening" ? "Hearing you" : "Last question"}
+                    <span className="live-dot" />
+                    Hearing you
                   </span>
                   <p>{transcript}</p>
                 </div>
