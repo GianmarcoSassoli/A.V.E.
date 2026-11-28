@@ -181,3 +181,253 @@ export function getSttEngine(
 ): SttEngine {
   return new WebSpeechEngine(lang, onDone);
 }
+
+// --- Hands-free conversation -----------------------------------------------
+//
+// Like a voice assistant: the microphone stays open, a pause ends the student's
+// turn, and speaking over the patient interrupts it. Without a headset the
+// microphone also hears the patient through the speakers, so while the patient
+// talks the words heard are compared with the line being spoken: only words that
+// are not in that line count as the student. Short backchannels ("mm-hmm") while
+// the patient talks are ignored, as a person would.
+
+export type HandsFreeHandlers = {
+  /** The student's words in the current turn so far ("" when there are none). */
+  onPartial(text: string): void;
+  /** The student finished a turn (a pause of `endSilenceMs`). */
+  onUtterance(text: string): void;
+  /** The student started speaking over the patient. */
+  onBargeIn(): void;
+  /** `fatal`: listening stopped (e.g. microphone blocked). */
+  onError(message: string, fatal: boolean): void;
+};
+
+/** Tells whether a close voice was just heard (see lib/voiceGate.ts). */
+export interface CloseVoiceDetector {
+  heardVoiceWithin(ms: number, strict?: boolean): boolean;
+}
+/** How far recognition results may lag the audio they come from. */
+const RESULT_LAG_MS = 1_200;
+
+/** Words that interrupt on their own when said over the patient. */
+const INTERRUPT_WORDS = new Set(["sorry", "wait", "stop", "excuse", "hold", "hang", "pardon"]);
+/** How many words the student must say over the patient, not in the patient's line, to cut in. */
+const BARGE_IN_WORDS = 2;
+
+function tokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .split(/\s+/)
+    .map((word) => word.replace(/[^a-z0-9']/g, ""))
+    .filter(Boolean);
+}
+
+const FATAL_ERRORS: Record<string, string> = {
+  "not-allowed": "Microphone access was blocked. Allow the microphone for this site, then try again.",
+  "service-not-allowed": "Browser speech recognition is blocked. Check the site's microphone permissions.",
+  "audio-capture": "No working microphone was found. Check your input device and browser permissions.",
+  language: "Speech recognition does not support this language on this device.",
+};
+
+export class HandsFreeListener {
+  private recognition: SpeechRecognitionLike | null = null;
+  private active = false;
+  /** First result of the current recognition session that belongs to the current turn. */
+  private startIndex = 0;
+  private seenResults = 0;
+  private utterance = "";
+  /** Leading words of the current turn that were the patient's voice, not the student. */
+  private skipWords = 0;
+  private silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Words of the patient's current or just-finished line: stripped from the start of a turn. */
+  private echo: Set<string> | null = null;
+  /** The patient is speaking now (not just finished): only then can the student cut in, and
+   * only then does speech need to be clearly louder than the echo. */
+  private echoLive = false;
+  private echoTimer: ReturnType<typeof setTimeout> | null = null;
+  private bargedIn = false;
+  private startedAt = 0;
+  private quickEnds = 0;
+  /** Per result of the current session: whether a close voice was heard while it came in. */
+  private voiced: boolean[] = [];
+  /** Optional loudness check: results that come with no close voice are someone else. */
+  gate: CloseVoiceDetector | null = null;
+
+  constructor(
+    private readonly lang: string,
+    private readonly handlers: HandsFreeHandlers,
+    private readonly endSilenceMs = 1_100,
+  ) {}
+
+  static isSupported(): boolean {
+    return getSpeechRecognitionCtor() !== null;
+  }
+
+  get listening(): boolean {
+    return this.active;
+  }
+
+  start(): void {
+    if (this.active) return;
+    this.active = true;
+    this.quickEnds = 0;
+    this.open();
+  }
+
+  /** Close the microphone; a turn in progress is dropped. */
+  stop(): void {
+    this.active = false;
+    for (const timer of [this.silenceTimer, this.restartTimer, this.echoTimer]) if (timer) clearTimeout(timer);
+    this.silenceTimer = this.restartTimer = this.echoTimer = null;
+    const recognition = this.recognition;
+    this.recognition = null;
+    try {
+      recognition?.abort();
+    } catch {
+      // Already ended.
+    }
+    this.resetTurn();
+    this.echo = null;
+    this.echoLive = false;
+  }
+
+  /** The patient is saying `line`: words from it are not the student. */
+  setEcho(line: string): void {
+    if (this.echoTimer) clearTimeout(this.echoTimer);
+    this.echoTimer = null;
+    this.echo = new Set(tokens(line));
+    this.echoLive = true;
+    this.bargedIn = false;
+  }
+
+  /** The patient stopped. The student may speak at once; late recognition results of the
+   * patient's voice are still stripped for `afterMs`. */
+  clearEcho(afterMs = 1_500): void {
+    this.echoLive = false;
+    if (this.echoTimer) clearTimeout(this.echoTimer);
+    this.echoTimer = setTimeout(() => {
+      this.echoTimer = null;
+      this.echo = null;
+    }, afterMs);
+  }
+
+  private resetTurn() {
+    this.utterance = "";
+    this.skipWords = 0;
+    this.startIndex = this.seenResults;
+  }
+
+  private open() {
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      this.active = false;
+      this.handlers.onError("Speech recognition is not supported in this browser. Try Chrome or Edge.", true);
+      return;
+    }
+    const recognition = new Ctor();
+    recognition.lang = this.lang;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
+    this.seenResults = 0;
+    this.startIndex = 0;
+    this.voiced = [];
+
+    recognition.onresult = (event) => {
+      if (this.recognition !== recognition) return;
+      this.onResult(event);
+    };
+    recognition.onerror = (event) => {
+      if (event.error === "aborted" || event.error === "no-speech") return;
+      const fatal = FATAL_ERRORS[event.error];
+      if (fatal) {
+        this.stop();
+        this.handlers.onError(fatal, true);
+      } else if (event.error === "network") {
+        this.handlers.onError("The browser's speech-recognition service could not be reached. Retrying…", false);
+      }
+    };
+    recognition.onend = () => {
+      if (this.recognition !== recognition) return;
+      this.recognition = null;
+      if (!this.active) return;
+      // Chrome ends a continuous session after a while or on silence: finish the turn
+      // in progress (the next session numbers its results from 0) and listen again.
+      this.finishTurn();
+      this.quickEnds = performance.now() - this.startedAt < 1_000 ? this.quickEnds + 1 : 0;
+      if (this.quickEnds > 5) {
+        this.stop();
+        this.handlers.onError("Speech recognition keeps stopping. Check the microphone, then start again.", true);
+        return;
+      }
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null;
+        if (this.active) this.open();
+      }, this.quickEnds ? 300 * this.quickEnds : 0);
+    };
+
+    this.recognition = recognition;
+    this.startedAt = performance.now();
+    try {
+      recognition.start();
+    } catch (error) {
+      this.recognition = null;
+      this.active = false;
+      this.handlers.onError(
+        error instanceof Error ? `Could not start speech recognition: ${error.message}` : "Could not start speech recognition.",
+        true,
+      );
+    }
+  }
+
+  private onResult(event: SpeechRecognitionEventLike) {
+    this.seenResults = event.results.length;
+    // A phrase counts once a close voice was heard during any of its updates; while the
+    // patient talks, the voice must be clearly louder than what is left of its echo.
+    const closeVoice = this.gate ? this.gate.heardVoiceWithin(RESULT_LAG_MS, this.echoLive) : true;
+    for (let index = Math.max(event.resultIndex, this.startIndex); index < event.results.length; index++) {
+      this.voiced[index] = this.voiced[index] || closeVoice;
+    }
+    const segments: string[] = [];
+    for (let index = this.startIndex; index < event.results.length; index++) {
+      if (this.voiced[index]) segments.push(event.results[index][0]?.transcript ?? "");
+    }
+    const words = joinSegments(segments).split(/\s+/).filter(Boolean);
+
+    // While the patient talks, the leading words that are in its line are its own voice.
+    if (this.echo) {
+      let run = 0;
+      while (run < words.length && tokens(words[run]).every((token) => this.echo!.has(token))) run++;
+      this.skipWords = Math.max(this.skipWords, run);
+    }
+    const text = words.slice(this.skipWords).join(" ");
+
+    if (this.silenceTimer) clearTimeout(this.silenceTimer);
+    this.silenceTimer = setTimeout(() => this.finishTurn(), this.endSilenceMs);
+
+    if (text !== this.utterance) {
+      this.utterance = text;
+      this.handlers.onPartial(text);
+    }
+    if (this.echoLive && this.echo && !this.bargedIn && text) {
+      const novel = tokens(text).filter((token) => !this.echo!.has(token));
+      if (novel.length >= BARGE_IN_WORDS || novel.some((token) => INTERRUPT_WORDS.has(token))) {
+        this.bargedIn = true;
+        this.handlers.onBargeIn();
+      }
+    }
+  }
+
+  private finishTurn() {
+    if (this.silenceTimer) clearTimeout(this.silenceTimer);
+    this.silenceTimer = null;
+    const text = this.utterance.trim();
+    // Said over the patient without cutting in: an echo or a backchannel, not a turn.
+    const overPatient = this.echoLive && !this.bargedIn;
+    this.resetTurn();
+    this.handlers.onPartial("");
+    if (text && !overPatient) this.handlers.onUtterance(text);
+  }
+}

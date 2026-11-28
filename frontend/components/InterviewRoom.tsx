@@ -3,7 +3,8 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { AgentManager, TtsProvider } from "@d-id/client-sdk";
-import { getSttEngine, type SttEngine } from "@/lib/stt";
+import { HandsFreeListener } from "@/lib/stt";
+import { VoiceGate } from "@/lib/voiceGate";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 import type { Scenario } from "@/lib/scenarios";
@@ -20,7 +21,14 @@ type Activity = "idle" | "listening" | "thinking" | "talking";
 type Speech =
   | { phase: "waiting"; rate: number; msPerChar: number }
   | { phase: "speaking"; rate: number; msPerChar: number; startedAt: number };
-type ChatMessage = { id: string; role: "user" | "assistant"; content: string; speech?: Speech };
+/** `interrupted`: the student cut the patient off; `content` holds roughly the part they heard. */
+type ChatMessage = {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  speech?: Speech;
+  interrupted?: boolean;
+};
 /** Per-turn timing retained in the console for diagnostics. */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
 /** Emotion and intensity returned by the backend for voice delivery. */
@@ -47,6 +55,22 @@ function voiceRate(voice?: TtsProvider | null): number {
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
 }
 
+/** How long a new answer waits for a cut-off one to finish playing muted in the background. */
+const STOP_WAIT_MS = { native: 1_500, fallback: 15_000 };
+
+/** The first `chars` speech characters of `line`, ending in "—"; null when about all of it was said. */
+function heardPart(line: string, chars: number): string | null {
+  const words = line.trim().split(/\s+/);
+  let said = 0;
+  let count = 0;
+  while (count < words.length && said + speechChars(words[count]) <= chars) {
+    said += speechChars(words[count]) + 1;
+    count++;
+  }
+  if (count >= words.length - 1) return null;
+  return `${words.slice(0, Math.max(1, count)).join(" ").replace(/[\s,.;:!?…-]+$/, "")}—`;
+}
+
 let messageCounter = 0;
 const nextId = () => `m${++messageCounter}`;
 
@@ -65,7 +89,22 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   // leaves the page or ends the session.
   const liveRef = useRef<Promise<AgentManager> | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const sttRef = useRef<SttEngine | null>(null);
+  // Hands-free microphone: open after one tap, a pause ends the student's turn, and
+  // speaking over the patient interrupts it.
+  const listenerRef = useRef<HandsFreeListener | null>(null);
+  const gateRef = useRef<VoiceGate | null>(null);
+  const micOnRef = useRef(false);
+  /** The line the patient is saying, so the microphone can tell its voice from the student's. */
+  const speakingLineRef = useRef<string | null>(null);
+  /** The question waiting for the patient's reply: more speech before it arrives is merged in. */
+  const pendingRef = useRef<{ controller: AbortController; messageId: string; text: string } | null>(null);
+  // `silenced`: the student cut in, so the live layer stays muted and hidden until that
+  // answer has stopped (D-ID's own interrupt only works on fluent streams; on others the
+  // answer plays on, unheard, in the background).
+  const silencedRef = useRef(false);
+  const stopWaitersRef = useRef<(() => void)[]>([]);
+  /** D-ID rejected the emotional voice once: skip it, rather than pay a failed request every turn. */
+  const voiceRejectedRef = useRef(false);
   const messagesRef = useRef<ChatMessage[]>([]);
   // The backend keeps only disclosure levels and emotion for this active interview.
   const interviewSessionRef = useRef<string | null>(null);
@@ -79,6 +118,11 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const agentName = scenario.patientName;
   const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
   const [activity, setActivity] = useState<Activity>("idle");
+  const [micOn, setMicOn] = useState(false);
+  /** Microphone level for the meter, 0-1, and whether it counts as a close voice. */
+  const [micLevel, setMicLevel] = useState({ value: 0, voice: false });
+  /** Last turn's timing, shown under the patient: the reply text, then the voice starting. */
+  const [timing, setTiming] = useState<{ replyMs: number; voiceMs: number | null } | null>(null);
   const [poster, setPoster] = useState("");
   const [liveVisible, setLiveVisible] = useState(false);
   const [transcript, setTranscript] = useState("");
@@ -103,7 +147,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const warmUpRef = useRef<() => void>(() => undefined);
 
   const sessionOpen = connection !== "disconnected";
-  const listening = activity === "listening";
+  /** What the patient does when it is not thinking or talking: listen while the mic is open. */
+  const restingActivity = (): Activity => (micOnRef.current ? "listening" : "idle");
   const hasStudentTurn = messages.some((message) => message.role === "user");
 
   const pushMessage = useCallback((message: ChatMessage) => {
@@ -180,9 +225,22 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     }
   }, [clearSpeechTimeout, revealMessage]);
 
+  const stopMic = useCallback(() => {
+    listenerRef.current?.stop();
+    listenerRef.current = null;
+    gateRef.current?.stop();
+    gateRef.current = null;
+    micOnRef.current = false;
+    setMicOn(false);
+  }, []);
+
   const disconnect = useCallback(async () => {
-    sttRef.current?.stop();
-    sttRef.current = null;
+    stopMic();
+    pendingRef.current?.controller.abort();
+    pendingRef.current = null;
+    speakingLineRef.current = null;
+    silencedRef.current = false;
+    stopWaitersRef.current.splice(0).forEach((resolve) => resolve());
     meterRef.current?.close();
     meterRef.current = null;
 
@@ -192,11 +250,14 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     if (manager) await manager.disconnect().catch(() => undefined);
 
     streamRef.current = null;
-    if (liveVideoRef.current) liveVideoRef.current.srcObject = null;
+    if (liveVideoRef.current) {
+      liveVideoRef.current.srcObject = null;
+      liveVideoRef.current.muted = false;
+    }
     setLiveVisible(false);
     setConnection("disconnected");
     setActivity("idle");
-  }, []);
+  }, [stopMic]);
 
   // Keep the latest message in view. A question the student just asked always scrolls
   // down; a patient reply only does if the student has not scrolled up to read.
@@ -207,6 +268,21 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     if (followChatRef.current) body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
   }, [messages]);
 
+  // Level meter while the microphone is open.
+  useEffect(() => {
+    if (!micOn) {
+      setMicLevel({ value: 0, voice: false });
+      return;
+    }
+    const timer = setInterval(() => {
+      const gate = gateRef.current;
+      if (!gate) return;
+      const value = Math.min(1, Math.max(0, (gate.level + 70) / 50));
+      setMicLevel({ value, voice: gate.level > gate.threshold(speakingLineRef.current !== null) });
+    }, 80);
+    return () => clearInterval(timer);
+  }, [micOn]);
+
   useEffect(() => {
     endedRef.current = false;
     return () => {
@@ -214,8 +290,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       if (speechTimeoutRef.current) clearTimeout(speechTimeoutRef.current);
       meterRef.current?.close();
       meterRef.current = null;
-      sttRef.current?.stop();
-      sttRef.current = null;
+      listenerRef.current?.stop();
+      listenerRef.current = null;
+      gateRef.current?.stop();
+      pendingRef.current?.controller.abort();
       void managerRef.current?.disconnect();
       feedbackAbortRef.current?.abort();
     };
@@ -246,6 +324,18 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       else setLiveVisible(true);
     };
     const showIdle = () => setLiveVisible(false);
+    const isExpressive = () => managerRef.current?.agent.avatar.type === "expressive";
+    /** An answer's video stopped: a cut-off answer is over, so the patient may be heard again. */
+    const speechStopped = () => {
+      speakingLineRef.current = null;
+      listenerRef.current?.clearEcho();
+      if (silencedRef.current) {
+        silencedRef.current = false;
+        if (liveVideoRef.current) liveVideoRef.current.muted = false;
+        if (isExpressive()) showLive();
+      }
+      stopWaitersRef.current.splice(0).forEach((resolve) => resolve());
+    };
     const markSpeaking = () => {
       const started = turnStartRef.current;
       if (started === null) return;
@@ -254,6 +344,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       if (latencyRef.current) {
         latencyRef.current = { ...latencyRef.current, speakingMs };
         console.info("[turn timing]", latencyRef.current);
+        setTiming({ replyMs: latencyRef.current.replyMs, voiceMs: speakingMs });
       }
     };
     return did.createAgentManager(avatar.agentId, {
@@ -277,14 +368,17 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         },
         onVideoStateChange(state) {
           if (state === did.StreamingState.Start) {
+            // A cut-off answer still playing muted in the background.
+            if (silencedRef.current) return;
             showLive();
             markSpeaking();
             startSpeech();
             setActivity("talking");
           } else {
-            showIdle();
+            if (!isExpressive()) showIdle();
             endSpeech();
-            setActivity((current) => (current === "listening" ? current : "idle"));
+            speechStopped();
+            setActivity(restingActivity());
           }
         },
         onConnectionStateChange(state, reason) {
@@ -293,7 +387,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
             liveRef.current = null;
             flushSpeech();
             setConnection("disconnected");
-            setActivity("idle");
+            setActivity(restingActivity());
           }
           if (state === "fail") {
             setLiveFailed(reason || "The D-ID real-time connection failed.");
@@ -301,13 +395,16 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         },
         onAgentActivityStateChange(state) {
           if (state === "TALKING") {
+            if (silencedRef.current) return;
             markSpeaking();
             startSpeech();
             setActivity("talking");
-          } else if (state === "LOADING") setActivity("thinking");
-          else {
+          } else if (state === "LOADING") {
+            if (!silencedRef.current) setActivity("thinking");
+          } else {
             endSpeech();
-            setActivity((current) => (current === "listening" ? current : "idle"));
+            if (state === "IDLE") speechStopped();
+            setActivity(restingActivity());
           }
         },
         onError(sdkError) {
@@ -379,7 +476,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
    * Returns whether the avatar was asked to speak. */
   const speak = useCallback(async (line: string, voice?: TtsProvider | null): Promise<boolean> => {
     if (!avatar) {
-      setActivity("idle");
+      setActivity(restingActivity());
       return false;
     }
     setActivity("thinking");
@@ -387,22 +484,38 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     try {
       manager = await startLive();
     } catch (caught) {
-      setActivity("idle");
+      setActivity(restingActivity());
       setError(`The patient's video could not connect, so the answer is shown as text only. ${
         caught instanceof Error ? caught.message : ""
       }`.trim());
       return false;
     }
     if (endedRef.current) return false;
-    if (!voice) {
+    if (silencedRef.current) {
+      // The student cut the last answer off: let it stop before the patient speaks again.
+      const native = manager.isInterruptAvailable?.() ?? false;
+      await new Promise<void>((resolve) => {
+        stopWaitersRef.current.push(resolve);
+        setTimeout(resolve, native ? STOP_WAIT_MS.native : STOP_WAIT_MS.fallback);
+      });
+      if (endedRef.current) return false;
+      silencedRef.current = false;
+      if (liveVideoRef.current) liveVideoRef.current.muted = false;
+      setActivity("thinking");
+    }
+    speakingLineRef.current = line;
+    listenerRef.current?.setEcho(line);
+    if (!voice || voiceRejectedRef.current) {
       await manager.speak({ type: "text", input: line });
       return true;
     }
     try {
       await manager.speak({ type: "text", input: line, provider: voice });
     } catch (caught) {
-      // A style or voice D-ID rejects must not silence the patient: say it plainly.
-      console.warn("D-ID rejected the emotional voice, speaking plainly instead.", voice, caught);
+      // A style or voice D-ID rejects must not silence the patient: say it plainly, and
+      // skip the emotional voice from now on instead of a failed request every turn.
+      console.warn("D-ID rejected the emotional voice, speaking plainly from now on.", voice, caught);
+      voiceRejectedRef.current = true;
       await manager.speak({ type: "text", input: line });
     }
     return true;
@@ -459,14 +572,18 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     const history = messagesRef.current.map(({ role, content }) => ({ role, content }));
 
     setTranscript(cleanMessage);
-    pushMessage({ id: nextId(), role: "user", content: cleanMessage });
+    const messageId = nextId();
+    pushMessage({ id: messageId, role: "user", content: cleanMessage });
     setActivity("thinking");
     setError(null);
     const started = performance.now();
+    const controller = new AbortController();
+    pendingRef.current = { controller, messageId, text: cleanMessage };
 
     try {
       const response = await fetch(`${PUBLIC_BACKEND_URL}/api/v1/respond`, {
         method: "POST",
+        signal: controller.signal,
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           scenario_id: scenario.id,
@@ -476,7 +593,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         }),
       });
       const result = (await response.json().catch(() => ({}))) as RespondResult;
-      if (endedRef.current) return;
+      if (endedRef.current || controller.signal.aborted) return;
+      if (pendingRef.current?.controller === controller) pendingRef.current = null;
       if (!response.ok || !result.response) {
         throw new Error(result.error?.message ?? `The patient could not respond (${response.status}).`);
       }
@@ -487,6 +605,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         replyMs: Math.round(performance.now() - started),
       };
       turnStartRef.current = avatar ? started : null;
+      setTiming({ replyMs: latencyRef.current.replyMs, voiceMs: null });
       const replyId = nextId();
       if (avatar) {
         const rate = voiceRate(result.voice);
@@ -511,56 +630,131 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         }, SPEECH_START_TIMEOUT_MS);
       }
     } catch (caught) {
+      if (endedRef.current || controller.signal.aborted) return;
+      if (pendingRef.current?.controller === controller) pendingRef.current = null;
       flushSpeech();
-      if (endedRef.current) return;
       turnStartRef.current = null;
-      setActivity("idle");
+      setActivity(restingActivity());
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
     }
   }, [avatar, clearSpeechTimeout, flushSpeech, pushMessage, scenario.id, speak]);
 
-  const startListening = useCallback(() => {
-    setError(null);
-    setTranscript("");
-    warmUp();
+  /** The student cuts the patient off: stop (or silence) the answer and keep only the part
+   * they heard, ending in "—", so the transcript, the next reply and the feedback match
+   * what was actually said. */
+  const interruptPatient = useCallback(() => {
+    // Only an answer that is playing, or about to, can be cut off. Silencing when nothing
+    // plays would leave the next answer waiting for an end that never comes (no voice).
+    const unheard = pendingSpeechRef.current;
+    const speaking = speakingRef.current;
+    if (!unheard && !speaking) return;
 
-    // Transcribe in the browser, then send the text to the patient engine.
-    const stt = getSttEngine("en-US", ({ text: finalText }) => {
-      sttRef.current = null;
-      if (finalText) void sendToPatient(finalText);
-      else setActivity("idle");
-    });
+    managerRef.current?.interrupt({ type: "click" });
+    silencedRef.current = true;
+    if (liveVideoRef.current) liveVideoRef.current.muted = true;
+    setLiveVisible(false);
+    turnStartRef.current = null;
+    speakingLineRef.current = null;
+    listenerRef.current?.clearEcho();
+    clearSpeechTimeout();
+    pendingSpeechRef.current = null;
+    speakingRef.current = null;
+    setActivity(restingActivity());
 
-    if (!stt.isSupported()) {
+    // Cut off before the answer started playing: the student heard none of it.
+    if (unheard) {
+      messagesRef.current = messagesRef.current.filter((message) => message.id !== unheard);
+      setMessages(messagesRef.current);
+    }
+    if (speaking) {
+      // How much was said, from the voiced audio and the voice's measured pace.
+      const meter = meterRef.current;
+      updateMessage(speaking, (message) => {
+        const { speech, ...shown } = message;
+        if (!speech || !meter) return shown;
+        const heard = heardPart(message.content, meter.voicedMs() / speech.msPerChar);
+        return heard === null ? shown : { ...shown, content: heard, interrupted: true };
+      });
+    }
+  }, [clearSpeechTimeout, updateMessage]);
+
+  /** A finished turn from the microphone or the text box. If the patient has not answered
+   * the previous one yet, the student was only pausing: merge both into one question. */
+  const handleUtterance = useCallback((message: string) => {
+    const pending = pendingRef.current;
+    if (pending) {
+      pending.controller.abort();
+      pendingRef.current = null;
+      messagesRef.current = messagesRef.current.filter((item) => item.id !== pending.messageId);
+      setMessages(messagesRef.current);
+      void sendToPatient(`${pending.text} ${message}`);
+      return;
+    }
+    void sendToPatient(message);
+  }, [sendToPatient]);
+
+  /** One tap opens the microphone for the whole conversation; another closes it. */
+  const toggleMic = useCallback(() => {
+    if (micOnRef.current) {
+      stopMic();
+      setTranscript("");
+      setActivity((current) => (current === "listening" ? "idle" : current));
+      return;
+    }
+    if (!HandsFreeListener.isSupported()) {
       setError("Speech recognition is not supported here. Use Chrome or Edge, or type a message.");
       return;
     }
-
-    sttRef.current = stt;
-    setActivity("listening");
-    stt.start({
+    setError(null);
+    setTranscript("");
+    warmUp();
+    const listener = new HandsFreeListener("en-US", {
       onPartial: setTranscript,
-      onError(message) {
-        sttRef.current = null;
+      onUtterance: handleUtterance,
+      onBargeIn: interruptPatient,
+      onError(message, fatal) {
         setError(message);
-        setActivity("idle");
+        if (fatal) {
+          listenerRef.current = null;
+          micOnRef.current = false;
+          setMicOn(false);
+          setActivity((current) => (current === "listening" ? "idle" : current));
+        }
       },
     });
-  }, [sendToPatient, warmUp]);
-
-  const stopListening = useCallback(() => {
-    // Keep the engine reference until onend delivers Chrome's final result.
-    sttRef.current?.stop();
-  }, []);
+    if (speakingLineRef.current) listener.setEcho(speakingLineRef.current);
+    listenerRef.current = listener;
+    micOnRef.current = true;
+    setMicOn(true);
+    setActivity((current) => (current === "idle" ? "listening" : current));
+    listener.start();
+    // The loudness check is extra: without it (no permission, old browser) listening still works.
+    if (VoiceGate.isSupported()) {
+      const gate = new VoiceGate();
+      gateRef.current = gate;
+      gate
+        .start()
+        .then(() => {
+          if (gateRef.current === gate && listenerRef.current === listener) listener.gate = gate;
+          else gate.stop();
+        })
+        .catch((caught: unknown) => {
+          if (gateRef.current === gate) gateRef.current = null;
+          console.warn("Voice gate unavailable; listening without the loudness check.", caught);
+        });
+    }
+  }, [handleUtterance, interruptPatient, stopMic, warmUp]);
 
   const submitText = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      const message = text;
+      const message = text.trim();
+      if (!message) return;
       setText("");
-      void sendToPatient(message);
+      interruptPatient(); // does nothing unless an answer is playing or about to
+      handleUtterance(message);
     },
-    [sendToPatient, text],
+    [handleUtterance, interruptPatient, text],
   );
 
   const requestFeedback = useCallback(async (turns: FeedbackTurn[]) => {
@@ -588,6 +782,14 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     endedRef.current = true;
     interviewSessionRef.current = null;
     turnStartRef.current = null;
+    pendingRef.current?.controller.abort();
+    pendingRef.current = null;
+    // A reply the avatar never started saying was not part of the conversation.
+    if (pendingSpeechRef.current) {
+      const unspoken = pendingSpeechRef.current;
+      pendingSpeechRef.current = null;
+      messagesRef.current = messagesRef.current.filter((message) => message.id !== unspoken);
+    }
     flushSpeech();
     const turns: FeedbackTurn[] = messagesRef.current.map(({ role, content }) => ({
       role: role === "user" ? "student" : "patient",
@@ -615,6 +817,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setEnded(null);
     setFeedback({ status: "loading" });
     latencyRef.current = null;
+    setTiming(null);
+    silencedRef.current = false;
+    speakingLineRef.current = null;
+    if (liveVideoRef.current) liveVideoRef.current.muted = false;
     setTranscript("");
     setText("");
     setError(null);
@@ -627,9 +833,9 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
 
   const activityLabel = {
     idle: "Waiting for you",
-    listening: "Listening",
+    listening: transcript ? "Hearing you" : "Listening",
     thinking: "Preparing response",
-    talking: "Patient speaking",
+    talking: micOn ? "Patient speaking · talk to interrupt" : "Patient speaking",
   }[activity];
 
   return (
@@ -720,7 +926,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                       </svg>
                     </span>
                     <strong>{avatar ? "Your patient will appear here" : "No avatar for this case yet"}</strong>
-                    <span>{avatar ? "Press “Talk to patient” and greet them to begin." : "The interview runs as text chat."}</span>
+                    <span>{avatar ? "Press “Start talking” and greet them to begin." : "The interview runs as text chat."}</span>
                   </div>
                 )}
                 <div className="video-vignette" />
@@ -760,24 +966,43 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                 )}
               </div>
 
+              {timing && (
+                <p className="turn-timing" title="Time from the end of your question to the reply text, and to the patient's voice starting">
+                  Last reply: text {(timing.replyMs / 1000).toFixed(1)} s
+                  {avatar && <> · voice {timing.voiceMs === null ? "…" : `${(timing.voiceMs / 1000).toFixed(1)} s`}</>}
+                </p>
+              )}
               <div className="patient-actions">
                 <button
-                  className={`button talk-button ${listening ? "recording" : ""}`}
-                  onClick={() => void (listening ? stopListening() : startListening())}
-                  disabled={avatarLoading || activity === "thinking" || activity === "talking"}
-                  aria-pressed={listening}
+                  className={`button talk-button ${micOn ? "recording" : ""}`}
+                  onClick={toggleMic}
+                  disabled={avatarLoading}
+                  aria-pressed={micOn}
                 >
                   <span className="mic-icon" aria-hidden="true">
-                    {listening ? (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
+                    {micOn ? (
+                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6M4 4l16 16" /></svg>
                     ) : (
                       <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
                     )}
                   </span>
                   <span>
-                    <strong>{listening ? "Stop listening" : "Talk to patient"}</strong>
-                    <small>{listening ? "Finish your question" : "Press to start speaking"}</small>
+                    <strong>{micOn ? "Mute microphone" : hasStudentTurn ? "Turn microphone on" : "Start talking"}</strong>
+                    <small>
+                      {micOn
+                        ? "Just talk. Pause to let the patient answer, speak to interrupt."
+                        : "Tap once, then talk freely"}
+                    </small>
                   </span>
+                  {micOn && (
+                    <span
+                      className={`mic-meter ${micLevel.voice ? "voice" : ""}`}
+                      title={micLevel.voice ? "Hearing your voice" : "Too quiet or too far: speak closer to the microphone"}
+                      aria-hidden="true"
+                    >
+                      <span style={{ height: `${Math.round(micLevel.value * 100)}%` }} />
+                    </span>
+                  )}
                 </button>
                 {(sessionOpen || hasStudentTurn) && (
                   <button className="button button-quiet" onClick={endSession}>
@@ -831,6 +1056,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                         ) : (
                           <p>{message.content}</p>
                         )}
+                        {message.interrupted && <span className="message-interrupted">Cut off by you</span>}
                       </article>
                     ))}
                   </div>
@@ -849,8 +1075,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               {transcript && (
                 <div className="live-transcript">
                   <span className="transcript-label">
-                    {listening && <span className="live-dot" />}
-                    {listening ? "Hearing you" : "Last question"}
+                    {micOn && activity === "listening" && <span className="live-dot" />}
+                    {micOn && activity === "listening" ? "Hearing you" : "Last question"}
                   </span>
                   <p>{transcript}</p>
                 </div>
