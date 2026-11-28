@@ -213,83 +213,226 @@ export default function Home() {
     [sendToAgent, text],
   );
 
+  const activityLabel = {
+    idle: "Ready",
+    listening: "Listening",
+    thinking: "Preparing response",
+    talking: "Patient speaking",
+  }[activity];
+
   return (
-    <main className="page">
-      <header className="heading">
-        <div>
-          <h1>{agentName}</h1>
-          <p className="subtitle">Real-time D-ID assistant</p>
+    <main className="app-shell">
+      <header className="topbar">
+        <a className="brand" href="#" aria-label="A.V.E. home">
+          <span className="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" fill="none">
+              <path d="M16 6v20M6 16h20" />
+              <circle cx="16" cy="16" r="13" />
+            </svg>
+          </span>
+          <span>
+            <strong>A.V.E.</strong>
+            <small>Artificial Virtual Examinee</small>
+          </span>
+        </a>
+        <div className="session-meta">
+          <span className="session-label">Clinical simulation</span>
+          <span
+            className={`connection connection-${connection.replace(" ", "-")}`}
+            role="status"
+          >
+            <span className="status-dot" />
+            {connection}
+          </span>
         </div>
-        <span className={`connection connection-${connection.replace(" ", "-")}`}>
-          {connection}
-        </span>
       </header>
 
-      <div className="video-frame">
-        <video ref={videoRef} poster={poster || undefined} autoPlay playsInline />
-        {!poster && !connected && (
-          <span className="placeholder">Connect to load your D-ID agent</span>
-        )}
-        {connected && <span className={`activity activity-${activity}`}>{activity}</span>}
-      </div>
-
-      <div className="controls">
-        {!connected ? (
-          <button onClick={() => void connect()} disabled={!configured || connection === "connecting"}>
-            {connection === "connecting" ? "Connecting…" : "Connect avatar"}
-          </button>
-        ) : (
-          <>
-            <button
-              className={listening ? "recording" : ""}
-              onClick={() => void (listening ? stopListening() : startListening())}
-              disabled={activity === "thinking" || activity === "talking"}
-            >
-              {listening ? "⏹ Stop listening" : "🎙 Talk to agent"}
-            </button>
-            <button className="secondary" onClick={() => void disconnect()}>
-              Disconnect
-            </button>
-          </>
-        )}
-      </div>
-
-      <form className="composer" onSubmit={submitText}>
-        <input
-          value={text}
-          onChange={(event) => setText(event.target.value)}
-          placeholder="Or type a message…"
-          disabled={!connected}
-          aria-label="Message to agent"
-        />
-        <button type="submit" disabled={!connected || !text.trim()}>
-          Send
-        </button>
-      </form>
-
-      <section className="transcript">
-        <div className="label">You said</div>
-        {transcript || <span className="placeholder">Your words will appear here…</span>}
+      <section className="intro">
+        <div>
+          <p className="eyebrow">Patient interview</p>
+          <h1>Practise the conversation,<br />not just the checklist.</h1>
+        </div>
+        <p className="intro-copy">
+          Take a focused patient history in a natural voice conversation. Ask clear questions,
+          listen closely, and follow the details that matter.
+        </p>
       </section>
 
-      {messages.length > 0 && (
-        <section className="messages" aria-live="polite">
-          {messages.slice(-6).map((message) => (
-            <div className={`message message-${message.role ?? "assistant"}`} key={message.id}>
-              <strong>{message.role === "user" ? "You" : agentName}</strong>
-              <p>{message.content}</p>
+      <div className="workspace">
+        <section className="patient-card" aria-label="Virtual patient">
+          <div className="patient-card-header">
+            <div>
+              <span className="section-kicker">Virtual patient</span>
+              <h2>{agentName}</h2>
             </div>
-          ))}
+            {connected && (
+              <span className={`activity activity-${activity}`} aria-live="polite">
+                <span className="activity-pulse" />
+                {activityLabel}
+              </span>
+            )}
+          </div>
+
+          <div className="video-frame">
+            <video ref={videoRef} poster={poster || undefined} autoPlay playsInline />
+            {!poster && !connected && (
+              <div className="video-empty">
+                <span className="avatar-placeholder" aria-hidden="true">
+                  <svg viewBox="0 0 48 48" fill="none">
+                    <circle cx="24" cy="18" r="8" />
+                    <path d="M10 40c1.8-8 6.5-12 14-12s12.2 4 14 12" />
+                  </svg>
+                </span>
+                <strong>Your patient will appear here</strong>
+                <span>Connect when you are ready to begin.</span>
+              </div>
+            )}
+            <div className="video-vignette" />
+          </div>
+
+          <div className="patient-actions">
+            {!connected ? (
+              <button
+                className="button button-primary connect-button"
+                onClick={() => void connect()}
+                disabled={!configured || connection === "connecting"}
+              >
+                {connection === "connecting" ? (
+                  <span className="spinner" aria-hidden="true" />
+                ) : (
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M8 5v14l11-7L8 5Z" />
+                  </svg>
+                )}
+                {connection === "connecting" ? "Connecting patient…" : "Start session"}
+              </button>
+            ) : (
+              <>
+                <button
+                  className={`button talk-button ${listening ? "recording" : ""}`}
+                  onClick={() => void (listening ? stopListening() : startListening())}
+                  disabled={activity === "thinking" || activity === "talking"}
+                  aria-pressed={listening}
+                >
+                  <span className="mic-icon" aria-hidden="true">
+                    {listening ? (
+                      <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
+                    )}
+                  </span>
+                  <span>
+                    <strong>{listening ? "Stop listening" : "Talk to patient"}</strong>
+                    <small>{listening ? "Finish your question" : "Press to start speaking"}</small>
+                  </span>
+                </button>
+                <button className="button button-quiet" onClick={() => void disconnect()}>
+                  End session
+                </button>
+              </>
+            )}
+          </div>
         </section>
-      )}
+
+        <aside className="conversation-card" aria-label="Conversation">
+          <div className="conversation-header">
+            <div>
+              <span className="section-kicker">Session notes</span>
+              <h2>Conversation</h2>
+            </div>
+            <span className="privacy-note">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="4" y="8" width="12" height="9" rx="2" />
+                <path d="M7 8V6a3 3 0 0 1 6 0v2" />
+              </svg>
+              Private session
+            </span>
+          </div>
+
+          <div className="conversation-body" aria-live="polite">
+            {messages.length > 0 ? (
+              <div className="messages">
+                {messages.slice(-8).map((message) => (
+                  <article className={`message message-${message.role ?? "assistant"}`} key={message.id}>
+                    <div className="message-author">
+                      <span className="message-avatar">
+                        {message.role === "user" ? "Y" : agentName.charAt(0).toUpperCase()}
+                      </span>
+                      <strong>{message.role === "user" ? "You" : agentName}</strong>
+                    </div>
+                    <p>{message.content}</p>
+                  </article>
+                ))}
+              </div>
+            ) : (
+              <div className="conversation-empty">
+                <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                  <path d="M6 7h20v14H13l-7 5V7Z" />
+                  <path d="M11 12h10M11 16h7" />
+                </svg>
+                <strong>Your conversation will appear here</strong>
+                <p>Begin with an open question, then follow up on what the patient tells you.</p>
+              </div>
+            )}
+          </div>
+
+          {transcript && (
+            <div className="live-transcript">
+              <span className="transcript-label">
+                {listening && <span className="live-dot" />}
+                {listening ? "Hearing you" : "Last question"}
+              </span>
+              <p>{transcript}</p>
+            </div>
+          )}
+
+          <form className="composer" onSubmit={submitText}>
+            <label className="sr-only" htmlFor="message-input">Message to patient</label>
+            <input
+              id="message-input"
+              value={text}
+              onChange={(event) => setText(event.target.value)}
+              placeholder={connected ? "Type a question…" : "Connect to begin the interview"}
+              disabled={!connected}
+            />
+            <button
+              className="send-button"
+              type="submit"
+              disabled={!connected || !text.trim()}
+              aria-label="Send message"
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m4 4 17 8-17 8 3-8-3-8Z" /><path d="M7 12h14" />
+              </svg>
+            </button>
+          </form>
+        </aside>
+      </div>
 
       {!configured && (
-        <div className="error">
-          Add your D-ID agent ID and browser client key to <code>.env.local</code>, then restart
-          <code> npm run dev</code>.
+        <div className="notice notice-warning" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
+          </svg>
+          <div>
+            <strong>Complete the D-ID setup</strong>
+            <p>Add your agent ID and browser client key to <code>.env.local</code>, then restart <code>npm run dev</code>.</p>
+          </div>
         </div>
       )}
-      {error && <div className="error">{error}</div>}
+      {error && (
+        <div className="notice notice-error" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" />
+          </svg>
+          <div><strong>Something went wrong</strong><p>{error}</p></div>
+        </div>
+      )}
+
+      <footer className="footer">
+        <span>A.V.E. clinical simulation</span>
+        <span>Use Chrome or Edge for the best voice experience</span>
+      </footer>
     </main>
   );
 }

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Real-time D-ID Avatar",
-  description: "Have a live voice conversation with a streaming D-ID agent.",
+  title: "A.V.E. | Clinical Conversation Simulator",
+  description: "Practise patient history-taking through realistic voice conversations.",
 };
 
 export default function RootLayout({
