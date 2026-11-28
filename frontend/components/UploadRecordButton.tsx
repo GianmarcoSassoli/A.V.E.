@@ -65,7 +65,7 @@ export function UploadRecordButton() {
           if (event.type === "error") throw new Error(event.message);
           if (event.type === "done") {
             console.info(`[pipeline] ${Math.round(performance.now() - started)} ms`);
-            router.push(`/review/${event.caseId}`);
+            router.push(`/admin/cases/${event.caseId}`);
             return;
           }
         }

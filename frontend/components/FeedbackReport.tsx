@@ -33,7 +33,6 @@ export default function FeedbackReportView({ scenario, turns, state, onRetry, on
             <span className={`difficulty difficulty-${scenario.difficulty}`}>
               {DIFFICULTY_LABEL[scenario.difficulty]}
             </span>
-            {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
             <span>{scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span></span>
           </div>
         </div>

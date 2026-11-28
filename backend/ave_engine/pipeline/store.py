@@ -66,6 +66,14 @@ class CaseStore:
         report = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else None
         return text, report
 
+    def delete(self, case_id: str) -> bool:
+        """Remove the case file and everything stored next to it. False if there was no case."""
+        if not ID_PATTERN.match(case_id) or not self._path(case_id, ".json").exists():
+            return False
+        for path in self.directory.glob(f"{case_id}.*"):
+            path.unlink()
+        return True
+
     def list(self) -> list[CaseFile]:
         if not self.directory.exists():
             return []
