@@ -8,8 +8,8 @@ from .cases import CaseRepository
 from .engine import PatientEngine
 
 api = Blueprint("api", __name__)
-engine = PatientEngine()
 cases = CaseRepository()
+engine = PatientEngine(cases)
 
 
 def error_response(message: str, status: int):
@@ -43,22 +43,29 @@ def respond():
     if not isinstance(payload, dict):
         return error_response("Request body must be a JSON object.", 400)
 
-    case_id = payload.get("case_id")
+    scenario_id = payload.get("scenario_id")
     message = payload.get("message")
 
-    if not isinstance(case_id, str) or not case_id.strip():
-        return error_response("case_id must be a non-empty string.", 400)
+    if not isinstance(scenario_id, str) or not scenario_id.strip():
+        return error_response("scenario_id must be a non-empty string.", 400)
     if not isinstance(message, str) or not message.strip():
         return error_response("message must be a non-empty string.", 400)
-    if len(case_id) > 100:
-        return error_response("case_id must not exceed 100 characters.", 400)
+    if len(scenario_id) > 100:
+        return error_response("scenario_id must not exceed 100 characters.", 400)
     if len(message) > 2_000:
         return error_response("message must not exceed 2000 characters.", 400)
 
-    result = engine.respond(case_id=case_id.strip(), message=message.strip())
+    try:
+        result = engine.respond(
+            scenario_id=scenario_id.strip(),
+            message=message.strip(),
+        )
+    except KeyError:
+        return error_response("Case not found.", 404)
+
     return jsonify(
         {
-            "case_id": case_id.strip(),
+            "scenario_id": scenario_id.strip(),
             "response": result.text,
             "meta": {"engine": result.engine},
         }

@@ -11,8 +11,6 @@ DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.j
 # Full clinical facts remain in the backend case file.
 SCENARIO_SELECTION = (
     {"persona_id": "cough-01-anxious", "difficulty": "easy"},
-    {"persona_id": "vision-01-dry", "difficulty": "medium"},
-    {"persona_id": "cough-01-dry", "difficulty": "hard"},
 )
 
 
@@ -41,6 +39,33 @@ class CaseRepository:
             None,
         )
         return deepcopy(case) if case else None
+
+    def get_patient_context(self, scenario_id: str) -> dict[str, Any] | None:
+        """Return complete case and persona data for the server-side engine."""
+        scenario = self.get_scenario(scenario_id)
+        if scenario is None:
+            return None
+
+        case = self.get_case(scenario["caseId"])
+        if case is None:
+            return None
+
+        persona = next(
+            (
+                item
+                for item in case["personas"]
+                if item["persona_id"] == scenario["personaId"]
+            ),
+            None,
+        )
+        if persona is None:
+            return None
+
+        return {
+            "scenario": scenario,
+            "case": case,
+            "persona": deepcopy(persona),
+        }
 
     def _build_scenarios(self) -> list[dict[str, Any]]:
         scenarios: list[dict[str, Any]] = []

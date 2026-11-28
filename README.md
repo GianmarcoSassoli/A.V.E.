@@ -13,7 +13,7 @@ backend/    Flask REST API and patient engine
 docs/       Challenge and product documentation
 ```
 
-The frontend loads its case catalogue from the Flask REST API. Interview audio and text still go directly to the configured D-ID agent; the patient response endpoint is not connected to the interview yet.
+The frontend loads its single test case from Flask. Typed questions and browser speech transcripts go to the Flask patient engine, and the returned prepared answer is spoken by the configured D-ID avatar.
 
 ## Frontend
 
@@ -49,7 +49,7 @@ npm run build
 
 ## Backend
 
-The backend requires Python 3.11 or newer. It currently provides a health endpoint and a deterministic placeholder response endpoint. It does not call an LLM or D-ID yet.
+The backend requires Python 3.11 or newer. Its first engine uses simple topic matching to select Margaret Doyle's prepared case answers. It does not call an LLM or D-ID.
 
 ```bash
 cd backend
@@ -66,13 +66,12 @@ See [backend/README.md](backend/README.md) for the endpoint contract.
 ## Current flow
 
 ```text
-student microphone → browser/D-ID speech recognition → D-ID agent → streamed avatar
+student text or browser speech recognition
+    → Flask patient engine
+    → prepared case response
+    → D-ID avatar speaks the exact response
 ```
 
-The intended next step is:
-
-```text
-student → frontend → Flask patient engine → D-ID voice/avatar
-```
+This first integration uses one cough case, one persona, and the existing D-ID agent. It has no LLM or conversation memory yet.
 
 The complete case facts must remain server-side so students cannot inspect the browser bundle to reveal them.

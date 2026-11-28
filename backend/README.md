@@ -1,6 +1,6 @@
 # A.V.E. backend
 
-Small Flask REST service for the patient engine. The current engine is a deterministic placeholder; it does not call an LLM or D-ID yet.
+Small Flask REST service for the patient engine. The current engine uses simple topic matching to select prepared answers from one cough case; it does not call an LLM or D-ID.
 
 ## Setup
 
@@ -51,14 +51,16 @@ GET /api/v1/cases/:scenario_id
 
 These endpoints deliberately omit clinical facts, answers, diagnoses, and test data. Full records remain in `backend/cases/cases.json` for the patient engine.
 
-### Generate a placeholder response
+### Generate a prepared patient response
 
 ```http
 POST /api/v1/respond
 Content-Type: application/json
 
 {
-  "case_id": "chest-tightness",
-  "message": "When did the tightness start?"
+  "scenario_id": "cough-01-anxious-easy",
+  "message": "When did the cough start?"
 }
 ```
+
+The response is selected from the case persona's prepared answers. This first version has no conversation memory or LLM reasoning.
