@@ -1,0 +1,232 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: #0f1115;
+  color: #e8eaed;
+}
+
+button,
+input {
+  font: inherit;
+}
+
+.page {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 2rem 1.25rem 4rem;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+h1 {
+  margin: 0 0 0.25rem;
+  font-size: 1.5rem;
+}
+
+.subtitle {
+  margin: 0;
+  color: #9aa0a6;
+}
+
+.connection,
+.activity {
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1;
+  text-transform: capitalize;
+}
+
+.connection {
+  padding: 0.5rem 0.7rem;
+  background: #252932;
+  color: #b4bac3;
+}
+
+.connection-connected {
+  background: #123522;
+  color: #82e3a7;
+}
+
+.connection-connecting {
+  background: #352c12;
+  color: #ead17c;
+}
+
+.video-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  margin: 1.5rem 0;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #1a1d23;
+  border: 1px solid #2a2e36;
+  border-radius: 16px;
+}
+
+.video-frame video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.activity {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 0.75rem;
+  padding: 0.45rem 0.65rem;
+  background: rgb(15 17 21 / 80%);
+  backdrop-filter: blur(6px);
+}
+
+.activity-listening {
+  color: #fca5a5;
+}
+
+.activity-thinking {
+  color: #fde68a;
+}
+
+.activity-talking {
+  color: #86efac;
+}
+
+.placeholder {
+  color: #737981;
+  font-size: 0.9rem;
+}
+
+.controls {
+  display: flex;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+button {
+  padding: 0.7rem 1.15rem;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  background: #3b82f6;
+  color: white;
+  transition: background 0.15s, opacity 0.15s;
+}
+
+button:hover:not(:disabled) {
+  background: #2f6fd6;
+}
+
+button.secondary {
+  background: #292d35;
+  color: #d7d9dd;
+}
+
+button.recording {
+  background: #dc3d3d;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.45;
+}
+
+.composer {
+  display: flex;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.composer input {
+  min-width: 0;
+  flex: 1;
+  padding: 0.75rem 0.9rem;
+  border: 1px solid #343942;
+  border-radius: 8px;
+  outline: none;
+  background: #1a1d23;
+  color: #e8eaed;
+}
+
+.composer input:focus {
+  border-color: #3b82f6;
+}
+
+.composer input:disabled {
+  opacity: 0.5;
+}
+
+.transcript,
+.messages {
+  margin-top: 1rem;
+  padding: 1rem;
+  background: #1a1d23;
+  border: 1px solid #2a2e36;
+  border-radius: 10px;
+}
+
+.label {
+  margin-bottom: 0.4rem;
+  color: #737981;
+  font-size: 0.75rem;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.messages {
+  display: grid;
+  gap: 0.85rem;
+}
+
+.message strong {
+  color: #9dbff7;
+  font-size: 0.8rem;
+}
+
+.message p {
+  margin: 0.2rem 0 0;
+  line-height: 1.45;
+}
+
+.message-user {
+  padding-left: 1rem;
+  border-left: 2px solid #3b82f6;
+}
+
+.error {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  background: #2a1517;
+  border: 1px solid #5b2327;
+  border-radius: 8px;
+  color: #f4a9ad;
+  font-size: 0.9rem;
+}
+
+code {
+  color: #f7c8cb;
+}
+
+@media (max-width: 520px) {
+  .page {
+    padding-top: 1.25rem;
+  }
+
+  .video-frame {
+    aspect-ratio: 1 / 1;
+  }
+
+  .composer {
+    align-items: stretch;
+  }
+}
