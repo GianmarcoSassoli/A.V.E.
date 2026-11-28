@@ -48,24 +48,6 @@ class CaseStore:
             json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
 
-    def save_avatar(self, case_id: str, avatar: dict[str, Any]) -> None:
-        """Persist D-ID identifiers separately from the editable clinical case."""
-        self.directory.mkdir(parents=True, exist_ok=True)
-        self._path(case_id, ".avatar.json").write_text(
-            json.dumps(avatar, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-
-    def get_avatar(self, case_id: str) -> dict[str, Any] | None:
-        path = self._path(case_id, ".avatar.json")
-        if not path.exists():
-            return None
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-        return value if isinstance(value, dict) else None
-
     def get(self, case_id: str) -> CaseFile | None:
         if not ID_PATTERN.match(case_id):
             return None

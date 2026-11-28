@@ -13,7 +13,11 @@ export type Scenario = {
   ageLabel: string;
   sex: string;
   task: string;
+  /** What the patient says first; the interview starts with it. */
+  openingLine: string;
   uploaded: boolean;
+  /** This case's own D-ID agent (face + voice), or null: the interview then runs text-only. */
+  avatar: { agentId: string; clientKey: string } | null;
 };
 
 export type PendingCase = { id: string; title: string; createdAt: string };

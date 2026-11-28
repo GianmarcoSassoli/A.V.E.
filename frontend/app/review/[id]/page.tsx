@@ -47,7 +47,7 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
         </div>
         <p className="intro-copy">
           Check the case against the anonymized record, correct the JSON, choose a level and approve.
-          Approval creates or updates its D-ID agent and may consume D-ID quota. Only provisioned cases appear in the patient list.
+          Approval creates the case's D-ID avatar if it has none, which uses D-ID credits. Only approved cases appear in the patient list.
         </p>
       </section>
 

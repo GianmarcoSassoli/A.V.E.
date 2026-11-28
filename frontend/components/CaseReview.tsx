@@ -40,12 +40,16 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ content: json, difficulty, approve }),
       });
-      const result = (await response.json()) as { ok?: boolean; errors?: string[] };
+      const result = (await response.json()) as { ok?: boolean; errors?: string[]; avatarError?: string | null };
       if (!response.ok || !result.ok) {
         setErrors(result.errors ?? [`Save failed (${response.status}).`]);
         return;
       }
-      if (approve) {
+      if (approve && result.avatarError) {
+        // Approved and playable, but without its own face: the interview runs text-only.
+        setMessage(`Approved, but the patient's avatar could not be created: ${result.avatarError} Approve again to retry.`);
+        router.refresh();
+      } else if (approve) {
         router.push("/");
         router.refresh();
       } else {
@@ -121,9 +125,9 @@ export function CaseReview({ caseId, initialJson, initialDifficulty, suggested, 
           title={difficulty ? undefined : "Choose a difficulty level first"}
         >
           {busy
-            ? "Creating avatar…"
+            ? status === "approved" ? "Saving…" : "Creating avatar…"
             : status === "approved"
-              ? "Save and update avatar"
+              ? "Save and keep approved"
               : "Approve and create avatar"}
         </button>
       </div>

@@ -33,7 +33,7 @@ def create_app(settings: Settings | None = None) -> Flask:
     def limit_request_size():
         if request.endpoint == "api.upload_record":
             request.max_content_length = current_settings.max_upload_bytes
-        elif request.endpoint == "api.save_uploaded_case":
+        elif request.endpoint == ("api.save_uploaded_case", "api.respond"):
             request.max_content_length = current_settings.max_case_json_bytes
         else:
             request.max_content_length = current_settings.max_request_bytes

@@ -5,28 +5,44 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .avatars import AvatarStore
 from .pipeline.store import CaseStore
 
 DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.json"
 
-# Playable cases are created through the authoring pipeline and provisioned
-# with their own D-ID agent when approved. No manually configured global agent
-# is included in the catalogue.
-SCENARIO_SELECTION: tuple[dict[str, str], ...] = ()
+# The catalogue intentionally chooses one persona and difficulty for each card.
+# Full clinical facts remain in the backend case file.
+SCENARIO_SELECTION = (
+    {"persona_id": "cough-01-anxious", "difficulty": "easy"},
+)
 
 
 class CaseRepository:
-    def __init__(self, cases_file: Path = DEFAULT_CASES_FILE, uploads: CaseStore | None = None):
+    def __init__(
+        self,
+        cases_file: Path = DEFAULT_CASES_FILE,
+        uploads: CaseStore | None = None,
+        avatars: AvatarStore | None = None,
+    ):
         with cases_file.open(encoding="utf-8") as source:
             self._case_file: dict[str, Any] = json.load(source)
 
         self._scenarios = self._build_scenarios()
         self.uploads = uploads or CaseStore()
+        self.avatars = avatars or AvatarStore()
+
+    @property
+    def global_rules(self) -> dict[str, Any]:
+        return self._case_file.get("global_rules", {})
 
     def list_scenarios(self) -> list[dict[str, Any]]:
         """Return only information a student may see before an interview:
-        the built-in selection plus uploaded cases a teacher approved."""
-        return deepcopy(self._scenarios) + self._uploaded_scenarios()
+        the built-in selection plus uploaded cases a teacher approved.
+        `avatar` is the case's D-ID agent id and browser-safe client key, or None."""
+        scenarios = deepcopy(self._scenarios) + self._uploaded_scenarios()
+        for scenario in scenarios:
+            scenario["avatar"] = self.avatars.public(scenario["id"])
+        return scenarios
 
     def get_scenario(self, scenario_id: str) -> dict[str, Any] | None:
         scenario = next(
@@ -39,13 +55,7 @@ class CaseRepository:
         """Approved uploads only; pending cases are never playable."""
         scenarios = []
         for case_file in self.uploads.list():
-            avatar = self.uploads.get_avatar(case_file.case_id)
-            if (
-                case_file.status != "approved"
-                or case_file.difficulty is None
-                or not avatar
-                or avatar.get("status") != "ready"
-            ):
+            if case_file.status != "approved" or case_file.difficulty is None:
                 continue
             content = case_file.case
             age_band = content.demographics.age_band
@@ -57,9 +67,11 @@ class CaseRepository:
                     "difficulty": case_file.difficulty,
                     "patientName": content.persona.name,
                     "age": None,
+                    "ageBand": age_band,
                     "ageLabel": "Age unknown" if age_band == "unknown" else f"{age_band} years",
                     "sex": content.demographics.sex,
                     "task": content.student_task,
+                    "openingLine": content.persona.opening_line,
                     "uploaded": True,
                 }
             )
@@ -127,9 +139,11 @@ class CaseRepository:
                         "difficulty": difficulty,
                         "patientName": persona["name"],
                         "age": case["demographics"]["age"],
+                        "ageBand": None,
                         "ageLabel": f'{case["demographics"]["age"]} years',
                         "sex": case["demographics"]["sex"],
                         "task": case["student_task"],
+                        "openingLine": persona["opening_line"],
                         "uploaded": False,
                     }
                 )

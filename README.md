@@ -16,12 +16,12 @@ docs/       Challenge and product documentation
 ```text
 browser ──► frontend (Next.js, :3000) ──► backend (Flask, :5001) ──► OpenAI (anonymized case creation)
    │                                         │
-   └──► per-case D-ID agent ◄────────────────┘ agent + prompt provisioning
+   └──► D-ID agent of this case (face + voice)  └──► local Presidio anonymizer, backend/data/cases, D-ID API (creates agents)
 ```
 
-- **Patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`). Only approved cases with a ready D-ID agent appear.
-- **Interview** (`/interview/[id]`): fetches that case's domain-restricted D-ID credentials from Flask, then connects to its generated agent. D-ID's LLM uses the case and persona instructions compiled by Flask.
-- **Upload clinical record** (button on `/`): Flask anonymizes and structures the record. On `/review/[id]`, the teacher edits the JSON, chooses Easy/Medium/Hard, and approves. Approval automatically creates the D-ID agent, injects the patient prompt, and creates its browser client key.
+- **Patient list** (`/`): the frontend asks Flask for student-safe summaries (`GET /api/v1/cases`): the built-in case plus uploaded cases a teacher approved.
+- **Interview** (`/interview/[id]`): every question goes to Flask (`POST /api/v1/respond`), where OpenAI answers as the patient from the case sheet. The case's own D-ID agent then speaks and animates that answer. Each case has its own face: the backend creates a D-ID agent when a teacher approves a case. A case without one runs as text chat.
+- **Upload clinical record** (button on `/`): the browser posts the file to Flask, which runs the pipeline and streams progress back. When it finishes, `/review/[id]` opens: the teacher edits the case JSON, picks a level (Easy/Medium/Hard) and approves. Approved cases appear in the list with an **Uploaded** badge.
 
 ## Quick start
 
@@ -37,7 +37,7 @@ scripts/setup.sh
 cp .env.example .env
 ```
 
-Put the server-side `DID_API_KEY` in `backend/.env`. The backend selects a young, middle-aged or older female/male stock presenter from the reviewed demographics; every mapping and voice can be overridden there. Set `DID_ALLOWED_DOMAINS` to the frontend origins that may use generated agents. Put your `OPENAI_API_KEY` there for real record extraction, or use `OPENAI_MOCK=1` while developing. Then:
+Put the server-side `DID_API_KEY` in `backend/.env`. Each approved case gets its own unused stock presenter matching the patient's sex; you can pin presenters per sex and age group and override voices there. Put your `OPENAI_API_KEY` there for the patient replies and record extraction, or use `OPENAI_MOCK=1` while developing. Then:
 
 ```bash
 cd backend
@@ -57,7 +57,7 @@ npm ci
 npm run dev
 ```
 
-The frontend environment contains only the Flask URLs. D-ID account credentials and generated agent credentials stay managed by Flask; do not put the D-ID account API key in the frontend.
+There are no D-ID values in `frontend/.env.local`: put `DID_API_KEY` in `backend/.env` and the backend creates one agent per case, with a client key restricted to that agent and to `FRONTEND_ORIGINS`. For the built-in case, run `cd backend && .venv/bin/python -m ave_engine.avatars` once. Never put a D-ID account API key or an OpenAI key in a `NEXT_PUBLIC_` variable.
 
 Open [http://localhost:3000](http://localhost:3000). Chrome or Edge provides the best browser speech-recognition support.
 
@@ -72,13 +72,12 @@ npm run build
 
 ```text
 teacher approves case
-    → Flask compiles case + persona prompt
-    → Flask creates D-ID agent and scoped client key
+    → Flask creates the case's D-ID agent (face + voice) and a scoped client key
 
-student selects case
-    → frontend fetches that case's D-ID credentials from Flask
-    → D-ID agent's configured LLM and persona
-    → streamed D-ID avatar response
+student asks a question (typed, or by microphone via browser speech recognition)
+    → Flask POST /api/v1/respond: OpenAI answers as the patient from the case sheet
+    → browser calls the D-ID agent's speak() with that reply
+    → streamed D-ID avatar video and voice
 ```
 
 Complete case facts and D-ID account credentials stay server-side. The browser receives only a client key restricted to one agent and the configured frontend domains.

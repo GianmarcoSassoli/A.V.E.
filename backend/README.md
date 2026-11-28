@@ -2,10 +2,10 @@
 
 Flask REST service with four parts:
 
-- **Case catalogue**: student-safe summaries of approved cases that have a ready D-ID agent.
+- **Case catalogue**: student-safe summaries of the built-in case and approved uploads, each with its D-ID avatar (agent id + client key) or none.
 - **Record → case pipeline**: turns an uploaded clinical record into a practice case (anonymized locally, structured by OpenAI, approved by a teacher).
-- **D-ID provisioning**: approval classifies the reviewed age band as young (under 40), middle-aged (40–59), or older (60+), chooses a matching female/male presenter and voice, compiles the case and persona into agent instructions, then creates a domain-restricted browser client key.
-- **Prototype patient engine** (`/respond`): retained for later backend-controlled conversations; current interviews use each D-ID agent's configured LLM.
+- **Patient engine** (`/respond`): OpenAI (`OPENAI_MODEL_FAST`) answers as the patient from the case sheet (`ave_engine/conversation.py`, prompt `prompts/patient_conversation.md`). The diagnosis and test results are never sent. The browser sends the conversation history each turn.
+- **Avatars** (`ave_engine/avatars.py`): approving a case creates its own D-ID agent (an unused stock face matching the patient's sex, a voice by sex and age) and a client key restricted to that agent. Saved in `data/avatars.json`. `.venv/bin/python -m ave_engine.avatars` creates missing ones (e.g. for the built-in case); `--list` and `--presenters` inspect.
 
 ## Setup
 
@@ -40,14 +40,14 @@ cp .env.example .env
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `DID_API_KEY` | (required to approve) | D-ID account API key used only by Flask to create and update agents |
-| `DID_*_PRESENTER_ID` | bundled stock IDs | Young/middle/older female/male presenter pool selected from case demographics |
-| `DID_FEMALE_VOICE_ID`, `DID_MALE_VOICE_ID` | Microsoft Jenny/Guy | Voice selected from the reviewed sex |
-| `DID_DEFAULT_PRESENTER_ID`, `DID_DEFAULT_VOICE_ID` | public Amber/Jenny | Fallback when sex or age is unknown |
-| `DID_ALLOWED_DOMAINS` | `http://localhost:3000` | Browser origins included in generated per-agent client keys |
+| `DID_API_KEY` | (empty: text-only interviews) | D-ID account API key used only by Flask to create agents |
+| `DID_{YOUNG,MIDDLE,OLDER}_{FEMALE,MALE}_PRESENTER_ID` | (empty: automatic) | Optional presenter pinned per sex and age group (young < 40, middle 40–59, older 60+). Used only while no other case has it |
+| `DID_DEFAULT_PRESENTER_ID` | (empty) | Optional presenter when no group-specific one is set or sex is unknown |
+| `DID_FEMALE_VOICE_ID`, `DID_MALE_VOICE_ID`, `DID_DEFAULT_VOICE_ID` | Azure voices by sex and age | Optional voice overrides |
+| `DID_ALLOWED_DOMAINS` | `FRONTEND_ORIGINS` | Browser origins included in each agent's client key |
 | `OPENAI_API_KEY` | (required) | The server refuses to start without it unless `OPENAI_MOCK=1`. |
 | `OPENAI_MODEL_SMART` | `gpt-6-luna` | Case pipeline (extraction + persona) |
-| `OPENAI_MODEL_FAST` | `gpt-6-luna` | Reserved for the live patient conversation (not wired yet) |
+| `OPENAI_MODEL_FAST` | `gpt-6-luna` | Live patient conversation (every interview reply) |
 | `OPENAI_REASONING_EFFORT` | `none` | `none` is the cheapest setting and the only one where `gpt-6-luna` accepts `temperature: 0`. With any other value, temperature is not sent. Leave it empty for models without reasoning (e.g. `gpt-4o-mini`). |
 | `OPENAI_MAX_SPEND_USD` | `2` | Budget guard: new calls are refused once the logged spend reaches this |
 | `OPENAI_MOCK` | `0` | `1` = fake answers, no API calls, no key needed |
@@ -73,16 +73,16 @@ record (PDF/.txt, English or German)
   3. structured extraction → facts (strict JSON schema, temperature 0)   OpenAI (OPENAI_MODEL_SMART)
   4. persona: personality, life story, speaking style                    OpenAI (OPENAI_MODEL_SMART)
   5. saved as pending in data/cases/ → teacher edits and picks a level
-  6. approval creates a D-ID agent with the generated patient prompt and client key
-  7. only the approved case with a ready avatar appears in the student catalogue
+  6. approval creates the case's own D-ID agent (face + voice only) and client key
+  7. the approved case appears in the student catalogue (text-only if the avatar failed)
 ```
 
 - **Anonymization** replaces names, doctors, hospitals, addresses, phones, emails, ID numbers and dates of birth with placeholders (`[PERSON]`, `[HOSPITAL]`, …). All other dates move by one fixed, secret per-document offset, so intervals stay correct. Ages become 10-year bands, places below country level become `[PLACE]`, and specific professions become broad categories (e.g. "air traffic controller" → "transport worker"). Every replacement is listed in `data/cases/<id>.anonymization-report.json` without the original values. The uploaded file is deleted after the run.
 - **Only anonymized text reaches OpenAI**: the client in `ave_engine/llm` accepts `AnonymizedText` only (minted by the local anonymizer or derived from a model result), and system prompts can only be loaded from `ave_engine/prompts/*.md`.
 - **No invented clinical facts**: every fact from the record has `source: "record"`. The persona step may only add non-clinical social details, which get `source: "generated"`.
 - **Free regeneration**: anonymization is deterministic per file and both OpenAI calls use temperature 0, so running the same file again is answered from the disk cache (`.cache/openai/`).
-- Pending cases and cases whose D-ID provisioning failed are never playable.
-- Agent IDs and domain-restricted client keys are stored in git-ignored `data/cases/<id>.avatar.json`.
+- Pending cases are never playable. An approved case whose avatar could not be created runs as text chat; approving again retries.
+- Agent IDs and domain-restricted client keys are stored in git-ignored `data/avatars.json`.
 
 Run it from the app (**Upload clinical record** on the home page) or from the terminal:
 
@@ -120,14 +120,14 @@ All under `/api/v1`.
 | Method and path | What it does |
 | --- | --- |
 | `GET /health` | Health check |
-| `GET /cases` | Student-visible cases with completed D-ID provisioning. No facts, answers, diagnoses or test data. |
+| `GET /cases` | Student-visible cases with their avatar (or `null`). No facts, answers, diagnoses or test data. |
 | `GET /cases/:scenario_id` | One student-visible case |
-| `GET /cases/:scenario_id/avatar` | The selected case's agent ID and domain-restricted browser client key |
-| `POST /respond` | Legacy prototype patient engine |
-| `POST /cases/uploads` | Multipart `file` (PDF/.txt, max 15 MB). Streams NDJSON progress. |
-| `GET /authoring/cases?status=pending` | Uploaded cases awaiting review |
-| `GET /authoring/cases/:id` | Full uploaded case and local anonymization artifacts |
-| `PUT /authoring/cases/:id` | Validate/save; `approve: true` also creates or updates its D-ID agent |
+| `POST /respond` | `{"scenario_id", "message", "history": [{"role": "user"\|"assistant", "content"}]}` → patient reply + timing (`meta.llm_ms`, `meta.server_ms`) |
+| `POST /authoring/avatars/<scenario_id>` | Create the case's D-ID agent if it has none |
+| `POST /cases/uploads` | Multipart `file` (PDF/.txt, max 15 MB). Streams NDJSON: `{"type":"step","step":…}` then `{"type":"done","caseId":…}` or `{"type":"error","message":…}` |
+| `GET /authoring/cases?status=pending` | Uploaded cases (id, title, status, level) |
+| `GET /authoring/cases/:id` | Full uploaded case file, anonymization report and anonymized text, for the teacher |
+| `PUT /authoring/cases/:id` | `{"content": "<case JSON>", "difficulty", "approve"}`: validate, save, approve |
 
 `/authoring/*` returns full case data and has no login (out of scope for the hackathon). Never link it from student pages.
 
@@ -136,9 +136,9 @@ All under `/api/v1`.
 | Path | What it does |
 | --- | --- |
 | `ave_engine/api.py` | REST endpoints |
-| `ave_engine/did.py` | Patient prompt compiler and D-ID agent/client-key provisioning |
-| `ave_engine/cases.py` | Catalogue of approved, provisioned cases |
-| `ave_engine/engine.py` | Keyword-matching patient engine |
+| `ave_engine/cases.py` | Case catalogue (built-in + approved uploads) |
+| `ave_engine/conversation.py` | Live interview: OpenAI patient replies from the case sheet |
+| `ave_engine/avatars.py` | One D-ID agent per case (create, store, CLI) |
 | `ave_engine/llm/` | The only OpenAI client: config, budget guard, cache, retries, usage log, prices, `AnonymizedText` |
 | `ave_engine/pipeline/` | Record → case pipeline: anonymizer, schema, OpenAI steps, case store, CLI |
 | `ave_engine/prompts/` | System prompts for the pipeline |

@@ -2,43 +2,55 @@
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { AgentManager, Message } from "@d-id/client-sdk";
+import type { AgentManager } from "@d-id/client-sdk";
 import { getSttEngine, type SttEngine } from "@/lib/stt";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
+import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 import type { Scenario } from "@/lib/scenarios";
 import { BrandLink } from "@/components/BrandLink";
-import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 
-type ConnectionStatus =
-  | "not configured"
-  | "disconnected"
-  | "connecting"
-  | "connected";
+type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
+type ChatMessage = { id: string; role: "user" | "assistant"; content: string; opening?: boolean };
+/** Per-turn timing, kept visible during the demo (MVP 10). */
+type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
 
+type RespondResult = {
+  response?: string;
+  meta?: { llm_ms: number; server_ms: number; source: string };
+  error?: { message: string };
+};
+
+let messageCounter = 0;
+const nextId = () => `m${++messageCounter}`;
+
+// OpenAI (through the Flask backend) writes every patient reply. D-ID only animates
+// and speaks it: each case has its own D-ID agent (face + voice), served with the case.
 export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const managerRef = useRef<AgentManager | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
-  const microphoneRef = useRef<MediaStream | null>(null);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  const turnStartRef = useRef<number | null>(null);
 
+  const avatar = scenario.avatar;
+  const agentName = scenario.patientName;
   const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
   const [activity, setActivity] = useState<Activity>("idle");
-  const agentName = scenario.patientName;
   const [poster, setPoster] = useState("");
   const [transcript, setTranscript] = useState("");
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [latency, setLatency] = useState<TurnLatency | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const configured = true;
   const connected = connection === "connected";
   const listening = activity === "listening";
 
-  const releaseMicrophone = useCallback(() => {
-    microphoneRef.current?.getTracks().forEach((track) => track.stop());
-    microphoneRef.current = null;
+  const pushMessage = useCallback((message: ChatMessage) => {
+    messagesRef.current = [...messagesRef.current, message];
+    setMessages(messagesRef.current);
   }, []);
 
   const disconnect = useCallback(async () => {
@@ -46,11 +58,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     sttRef.current = null;
 
     const manager = managerRef.current;
-    if (microphoneRef.current && manager) {
-      await manager.unpublishMicrophoneStream().catch(() => undefined);
-    }
-    releaseMicrophone();
-
     if (manager) await manager.disconnect().catch(() => undefined);
     managerRef.current = null;
 
@@ -60,34 +67,20 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       videoRef.current.removeAttribute("src");
       videoRef.current.load();
     }
-    setConnection(configured ? "disconnected" : "not configured");
+    setConnection("disconnected");
     setActivity("idle");
-  }, [configured, releaseMicrophone]);
+  }, []);
 
   useEffect(() => {
     return () => {
-      releaseMicrophone();
       void managerRef.current?.disconnect();
     };
-  }, [releaseMicrophone]);
+  }, []);
 
-  // Loads the agent's details (name, avatar thumbnail) without opening the
+  // Loads the agent's details (avatar thumbnail, idle video) without opening the
   // real-time stream; connect() opens the stream later.
   const createManager = useCallback(async () => {
-    const response = await fetch(
-      `${PUBLIC_BACKEND_URL}/api/v1/cases/${encodeURIComponent(scenario.id)}/avatar`,
-      { cache: "no-store" },
-    );
-    const payload = (await response.json()) as {
-      data?: { agentId?: string; clientKey?: string };
-      error?: { message?: string };
-    };
-    if (!response.ok || !payload.data?.agentId || !payload.data.clientKey) {
-      throw new Error(payload.error?.message || "The patient avatar is not ready.");
-    }
-    const agentId = payload.data.agentId;
-    const clientKey = payload.data.clientKey;
-
+    if (!avatar) throw new Error("This case has no avatar.");
     const did = await import("@d-id/client-sdk");
     // Talks/Clips streams only carry video while the agent speaks. In between we
     // loop the agent's idle video so the patient keeps breathing and blinking.
@@ -110,58 +103,74 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       video.muted = true;
       void video.play().catch(() => undefined);
     };
-    return did.createAgentManager(agentId, {
-        auth: { type: "key", clientKey },
-        callbacks: {
-          onSrcObjectReady(stream) {
-            streamRef.current = stream;
-            if (managerRef.current?.agent.avatar.type === "expressive") showLive();
-            else showIdle();
-          },
-          onVideoStateChange(state) {
-            if (state === did.StreamingState.Start) {
-              showLive();
-              setActivity("talking");
-            } else {
-              showIdle();
-              setActivity((current) => (current === "listening" ? current : "idle"));
-            }
-          },
-          onConnectionStateChange(state, reason) {
-            if (state === "connected") setConnection("connected");
-            if (["closed", "completed", "disconnected", "fail"].includes(state)) {
-              setConnection("disconnected");
-              setActivity("idle");
-            }
-            if (state === "fail") {
-              setError(reason || "The D-ID real-time connection failed.");
-            }
-          },
-          onAgentActivityStateChange(state) {
-            if (state === "TALKING") setActivity("talking");
-            else if (state === "LOADING" || state === "TOOL_ACTIVE") {
-              setActivity("thinking");
-            } else setActivity((current) => (current === "listening" ? current : "idle"));
-          },
-          onNewMessage(nextMessages) {
-            setMessages([...nextMessages]);
-          },
-          onError(sdkError) {
-            setError(sdkError.message || "The D-ID SDK reported an error.");
-          },
+    const markSpeaking = () => {
+      const started = turnStartRef.current;
+      if (started === null) return;
+      turnStartRef.current = null;
+      const speakingMs = Math.round(performance.now() - started);
+      setLatency((current) => (current ? { ...current, speakingMs } : current));
+    };
+    return did.createAgentManager(avatar.agentId, {
+      auth: { type: "key", clientKey: avatar.clientKey },
+      callbacks: {
+        onSrcObjectReady(stream) {
+          streamRef.current = stream;
+          if (managerRef.current?.agent.avatar.type === "expressive") showLive();
+          else showIdle();
         },
-      });
-  }, [scenario.id]);
+        onVideoStateChange(state) {
+          if (state === did.StreamingState.Start) {
+            showLive();
+            markSpeaking();
+            setActivity("talking");
+          } else {
+            showIdle();
+            setActivity((current) => (current === "listening" ? current : "idle"));
+          }
+        },
+        onConnectionStateChange(state, reason) {
+          if (state === "connected") setConnection("connected");
+          if (["closed", "completed", "disconnected", "fail"].includes(state)) {
+            setConnection("disconnected");
+            setActivity("idle");
+          }
+          if (state === "fail") {
+            setError(reason || "The D-ID real-time connection failed.");
+          }
+        },
+        onAgentActivityStateChange(state) {
+          if (state === "TALKING") {
+            markSpeaking();
+            setActivity("talking");
+          } else if (state === "LOADING") setActivity("thinking");
+          else setActivity((current) => (current === "listening" ? current : "idle"));
+        },
+        onError(sdkError) {
+          setError(sdkError.message || "The D-ID SDK reported an error.");
+        },
+      },
+    });
+  }, [avatar]);
 
   // Show the patient's avatar as soon as the page opens.
   useEffect(() => {
-    if (!configured) return;
+    if (!avatar) return;
     let cancelled = false;
     createManager()
       .then((manager) => {
         if (cancelled || managerRef.current) return;
         managerRef.current = manager;
         setPoster(manager.agent.thumbnail || "");
+        // The thumbnail is a small cut-out without background, so it looks blurry when
+        // scaled to the panel. Loop the idle video instead: full size, real background.
+        const video = videoRef.current;
+        const idle = manager.agent.idle_video;
+        if (video && idle && !video.srcObject) {
+          video.src = idle;
+          video.loop = true;
+          video.muted = true;
+          void video.play().catch(() => undefined);
+        }
       })
       .catch((caught) => {
         if (!cancelled) {
@@ -171,71 +180,90 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     return () => {
       cancelled = true;
     };
-  }, [configured, createManager]);
+  }, [avatar, createManager]);
 
-  const connect = useCallback(async () => {
-    if (!configured) {
-      setError(
-        "Add NEXT_PUBLIC_DID_AGENT_ID and NEXT_PUBLIC_DID_CLIENT_KEY to .env.local, then restart the server.",
-      );
+  /** Make the avatar say `line`. Without an avatar the reply is shown as text only. */
+  const speak = useCallback(async (line: string) => {
+    const manager = managerRef.current;
+    if (!avatar || !manager) {
+      setActivity("idle");
       return;
     }
+    setActivity("thinking");
+    await manager.speak({ type: "text", input: line });
+  }, [avatar]);
 
+  const connect = useCallback(async () => {
     setConnection("connecting");
     setError(null);
 
     try {
-      const manager = managerRef.current ?? (await createManager());
-      managerRef.current = manager;
-      setPoster(manager.agent.thumbnail || "");
-      await manager.connect();
+      if (avatar) {
+        const manager = managerRef.current ?? (await createManager());
+        managerRef.current = manager;
+        setPoster(manager.agent.thumbnail || "");
+        await manager.connect();
+      }
       setConnection("connected");
 
-      // The SDK never speaks the greeting itself. For our patients the greeting is
-      // the chief complaint, so the patient opens the consultation. Expressive (V4)
-      // agents may greet on their own, so skip those to avoid saying it twice.
-      const greeting = manager.agent.greetings?.[0];
-      if (greeting && manager.agent.avatar.type !== "expressive") {
-        setActivity("thinking");
-        await manager.speak({ type: "text", input: greeting });
+      // The patient opens the consultation with the case's opening line.
+      if (messagesRef.current.length === 0 && scenario.openingLine) {
+        pushMessage({ id: nextId(), role: "assistant", content: scenario.openingLine, opening: true });
+        await speak(scenario.openingLine);
       }
     } catch (caught) {
       managerRef.current = null;
       setConnection("disconnected");
       setError(caught instanceof Error ? caught.message : "Could not connect to D-ID.");
     }
-  }, [configured, createManager]);
+  }, [avatar, createManager, pushMessage, scenario.openingLine, speak]);
 
-  const sendToAgent = useCallback(async (message: string) => {
+  const sendToPatient = useCallback(async (message: string) => {
     const cleanMessage = message.trim();
-    const manager = managerRef.current;
-    if (!manager || !cleanMessage) return;
+    if (!cleanMessage) return;
+
+    // The backend adds the opening line itself, so only the turns after it are sent.
+    const history = messagesRef.current
+      .filter((item) => !item.opening)
+      .map(({ role, content }) => ({ role, content }));
 
     setTranscript(cleanMessage);
+    pushMessage({ id: nextId(), role: "user", content: cleanMessage });
     setActivity("thinking");
     setError(null);
+    const started = performance.now();
 
     try {
-      // D-ID's configured LLM and persona generate the response. The SDK also
-      // adds both sides of the turn to the conversation through onNewMessage.
-      await manager.chat(cleanMessage);
+      const response = await fetch(`${PUBLIC_BACKEND_URL}/api/v1/respond`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scenario_id: scenario.id, message: cleanMessage, history }),
+      });
+      const result = (await response.json().catch(() => ({}))) as RespondResult;
+      if (!response.ok || !result.response) {
+        throw new Error(result.error?.message ?? `The patient could not respond (${response.status}).`);
+      }
+
+      setLatency({ llmMs: result.meta?.llm_ms ?? 0, replyMs: Math.round(performance.now() - started) });
+      turnStartRef.current = avatar ? started : null;
+      pushMessage({ id: nextId(), role: "assistant", content: result.response });
+      await speak(result.response);
     } catch (caught) {
+      turnStartRef.current = null;
       setActivity("idle");
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
     }
-  }, []);
+  }, [avatar, pushMessage, scenario.id, speak]);
 
-  const startListening = useCallback(async () => {
-    const manager = managerRef.current;
-    if (!manager) return;
-
+  const startListening = useCallback(() => {
     setError(null);
     setTranscript("");
 
-    // Transcribe in the browser, then send the text to the live D-ID agent.
+    // Transcribe in the browser, then send the text to the patient engine.
     const stt = getSttEngine("en-US", ({ text: finalText }) => {
       sttRef.current = null;
-      void sendToAgent(finalText);
+      if (finalText) void sendToPatient(finalText);
+      else setActivity("idle");
     });
 
     if (!stt.isSupported()) {
@@ -252,33 +280,21 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       },
     });
     setActivity("listening");
-  }, [releaseMicrophone, sendToAgent]);
+  }, [sendToPatient]);
 
-  const stopListening = useCallback(async () => {
-    const manager = managerRef.current;
-    if (!manager) return;
-
-    if (microphoneRef.current) {
-      await manager.unpublishMicrophoneStream().catch((caught: unknown) => {
-        setError(caught instanceof Error ? caught.message : "Could not close the microphone.");
-      });
-      releaseMicrophone();
-      setActivity("thinking");
-      return;
-    }
-
+  const stopListening = useCallback(() => {
     sttRef.current?.stop();
     sttRef.current = null;
-  }, [releaseMicrophone]);
+  }, []);
 
   const submitText = useCallback(
     (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const message = text;
       setText("");
-      void sendToAgent(message);
+      void sendToPatient(message);
     },
-    [sendToAgent, text],
+    [sendToPatient, text],
   );
 
   const activityLabel = {
@@ -287,6 +303,15 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     thinking: "Preparing response",
     talking: "Patient speaking",
   }[activity];
+
+  const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+  const latencyLabel = latency
+    ? [
+        `OpenAI ${seconds(latency.llmMs)}`,
+        `reply ${seconds(latency.replyMs)}`,
+        ...(latency.speakingMs !== undefined ? [`speaking after ${seconds(latency.speakingMs)}`] : []),
+      ].join(" · ")
+    : null;
 
   return (
     <main className="app-shell">
@@ -300,7 +325,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
             All patients
           </Link>
           <span
-            className={`connection connection-${connection.replace(" ", "-")}`}
+            className={`connection connection-${connection}`}
             role="status"
           >
             <span className="status-dot" />
@@ -341,6 +366,11 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               </span>
             )}
           </div>
+          {latencyLabel && (
+            <p className="turn-latency" aria-live="polite">
+              Last turn: {latencyLabel}
+            </p>
+          )}
 
           <div className="video-frame">
             <video ref={videoRef} poster={poster || undefined} autoPlay playsInline />
@@ -352,8 +382,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                     <path d="M10 40c1.8-8 6.5-12 14-12s12.2 4 14 12" />
                   </svg>
                 </span>
-                <strong>Your patient will appear here</strong>
-                <span>Connect when you are ready to begin.</span>
+                <strong>{avatar ? "Your patient will appear here" : "No avatar for this case yet"}</strong>
+                <span>{avatar ? "Connect when you are ready to begin." : "The interview runs as text chat."}</span>
               </div>
             )}
             <div className="video-vignette" />
@@ -364,7 +394,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               <button
                 className="button button-primary connect-button"
                 onClick={() => void connect()}
-                disabled={!configured || connection === "connecting"}
+                disabled={connection === "connecting"}
               >
                 {connection === "connecting" ? (
                   <span className="spinner" aria-hidden="true" />
@@ -478,14 +508,14 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         </aside>
       </div>
 
-      {!configured && (
-        <div className="notice notice-warning" role="alert">
+      {!avatar && (
+        <div className="notice notice-warning" role="status">
           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
             <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
           </svg>
           <div>
-            <strong>Complete the D-ID setup</strong>
-            <p>Add your agent ID and browser client key to <code>.env.local</code>, then restart <code>npm run dev</code>.</p>
+            <strong>Text-only interview</strong>
+            <p>This case has no D-ID avatar yet. Its avatar is created when the case is approved; for the built-in case run <code>.venv/bin/python -m ave_engine.avatars</code> in <code>backend/</code>.</p>
           </div>
         </div>
       )}

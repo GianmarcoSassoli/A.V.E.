@@ -244,6 +244,13 @@ a:focus-visible {
   letter-spacing: -0.02em;
 }
 
+.turn-latency {
+  margin: -10px 0 14px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .activity {
   display: inline-flex;
   align-items: center;
