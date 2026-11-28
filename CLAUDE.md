@@ -26,4 +26,10 @@ Read these before planning or building anything:
 - Never commit secrets. API keys go in `.env`, which is git-ignored.
 
 ## Tech stack
-Not decided yet. Update this section once the team picks it, with how to install, run and test.
+- Next.js 16 (App Router) + React 19 + TypeScript, at the repo root (no subfolder).
+- Avatar and voice: D-ID real-time agent via `@d-id/client-sdk` (WebRTC). The agent's LLM and persona are currently set in D-ID Studio.
+- Speech-to-text: browser Web Speech API (`lib/stt.ts`, swappable `SttEngine` interface).
+- Config: `NEXT_PUBLIC_DID_AGENT_ID` and `NEXT_PUBLIC_DID_CLIENT_KEY` in `.env.local`; `OPENAI_API_KEY` in `.env`. Only D-ID client keys may use the `NEXT_PUBLIC_` prefix.
+- Install: `npm install`. Run: `npm run dev` (http://localhost:3000). Check: `npm run build`.
+- Tests: none yet; the disclosure/consistency test set (MVP 9) still has to be built.
+- `app/api/talk/*` and `lib/did.ts` are the old rendered-MP4 path, unused by the page.
