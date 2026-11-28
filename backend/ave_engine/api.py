@@ -22,6 +22,7 @@ from .pipeline.anonymizer import PipelineError
 from .pipeline.markdown import MarkdownCaseError, case_to_markdown, describe_issues, markdown_to_case
 from .pipeline.run import run_pipeline_events
 from .pipeline.schema import DIFFICULTIES, CaseContent, format_issues
+from .sessions import SessionStore, public as public_session
 
 UPLOAD_EXTENSIONS = {".pdf", ".txt"}
 log = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ api = Blueprint("api", __name__)
 cases = CaseRepository()
 conversation = PatientConversation(cases)
 feedback_coach = FeedbackCoach(cases)
+sessions = SessionStore()
 
 
 def error_response(message: str, status: int):
@@ -130,7 +132,28 @@ def feedback():
     except (OpenAICallError, FeedbackModelError) as error:
         return error_response(f"The feedback could not be generated: {error}", 502)
 
-    return jsonify({"data": report})
+    # Keep the finished session so the student can look back at it later.
+    session = sessions.save(
+        scenario_id.strip(),
+        [{"role": turn.role, "text": turn.text} for turn in turns],
+        report,
+    )
+    return jsonify({"data": report, "sessionId": session["id"]})
+
+
+@api.get("/sessions")
+def list_sessions():
+    """Past practice sessions, newest first; ?scenario_id= limits them to one case."""
+    scenario_id = request.args.get("scenario_id") or None
+    return jsonify({"data": sessions.list(scenario_id)})
+
+
+@api.get("/sessions/<string:session_id>")
+def get_session(session_id: str):
+    session = sessions.get(session_id)
+    if session is None:
+        return error_response("Session not found.", 404)
+    return jsonify({"data": public_session(session)})
 
 
 # ---------------------------------------------------------------------------

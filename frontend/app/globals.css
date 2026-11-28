@@ -411,6 +411,15 @@ a:focus-visible {
   transition: transform 150ms ease, background 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
 }
 
+a.button {
+  color: inherit;
+  text-decoration: none;
+}
+
+a.button-primary {
+  color: #fff;
+}
+
 .button:hover:not(:disabled) {
   transform: translateY(-1px);
 }
@@ -1981,5 +1990,187 @@ code {
 
   .patient-actions .button-quiet {
     flex: 1 1 auto;
+  }
+}
+
+/* Completed patients and past sessions */
+.case-card-completed {
+  border: 1.5px solid var(--teal);
+  background: #eaf5f0;
+}
+
+.case-card-completed .difficulty {
+  background: #fff;
+}
+
+.case-card-completed:hover {
+  border-color: var(--teal-dark);
+}
+
+.case-card-completed .case-card-top {
+  justify-content: space-between;
+}
+
+.completed-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--teal-dark);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.completed-status svg {
+  width: 16px;
+  height: 16px;
+}
+
+.completed-status circle {
+  fill: var(--teal);
+}
+
+.completed-status path {
+  fill: none;
+  stroke: #fff;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.case-card-completed .case-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-top: 1px solid rgb(8 127 116 / 22%);
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+.case-card-completed .case-card-body {
+  padding-bottom: 16px;
+}
+
+.case-last-score {
+  color: var(--muted);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.case-last-score strong {
+  margin-left: 3px;
+  font-family: "Manrope", sans-serif;
+  font-size: 0.95rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.score-text-good { color: var(--teal-dark); }
+.score-text-fair { color: #a86f00; }
+.score-text-poor { color: var(--red); }
+
+
+
+.history-intro {
+  align-items: start;
+}
+
+.history-intro-side {
+  display: grid;
+  justify-items: end;
+  gap: 18px;
+}
+
+.history-intro-side .intro-copy {
+  text-align: left;
+}
+
+.session-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.session-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 16px 18px 16px 22px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  color: inherit;
+  text-decoration: none;
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.session-row:hover {
+  border-color: rgb(8 127 116 / 35%);
+  transform: translateY(-1px);
+}
+
+.session-row-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.session-date {
+  color: var(--muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.session-row-text p {
+  margin: 3px 0 0;
+  color: var(--navy);
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.session-score {
+  display: inline-flex;
+  min-width: 78px;
+  align-items: baseline;
+  justify-content: center;
+  gap: 2px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-family: "Manrope", sans-serif;
+}
+
+.session-score strong {
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.session-score small {
+  font-size: 0.72rem;
+  font-weight: 600;
+  opacity: 0.75;
+}
+
+.session-score.score-good { background: var(--teal-soft); color: var(--teal-dark); }
+.session-score.score-fair { background: #fff3d6; color: #a86f00; }
+.session-score.score-poor { background: var(--red-soft); color: var(--red); }
+
+.session-arrow {
+  width: 18px;
+  flex-shrink: 0;
+  stroke: var(--muted);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+  transition: transform 150ms ease, stroke 150ms ease;
+}
+
+.session-row:hover .session-arrow {
+  stroke: var(--teal);
+  transform: translateX(2px);
+}
+
+@media (max-width: 900px) {
+  .history-intro-side {
+    justify-items: start;
   }
 }

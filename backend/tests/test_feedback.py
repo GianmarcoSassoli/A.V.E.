@@ -16,6 +16,7 @@ _TMP = tempfile.mkdtemp(prefix="ave-feedback-test-")
 os.environ["OPENAI_MOCK"] = "1"
 os.environ["OPENAI_USAGE_LOG"] = str(Path(_TMP) / "usage.jsonl")
 os.environ["OPENAI_CACHE_DIR"] = str(Path(_TMP) / "cache")
+os.environ["AVE_SESSIONS_DIR"] = str(Path(_TMP) / "sessions")
 
 from ave_engine import create_app  # noqa: E402
 from ave_engine.cases import CaseRepository  # noqa: E402
