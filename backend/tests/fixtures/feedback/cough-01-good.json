@@ -1,0 +1,436 @@
+{
+  "label": "Good interview",
+  "expect": "good",
+  "scenario_id": "cough-01-anxious-easy",
+  "note": "Margaret Doyle (anxious persona), easy level: the opening volunteers F1, F3 and F4. `assessment` is a hand-written model classification for the scoring tests.",
+  "turns": [
+    {
+      "role": "student",
+      "text": "Hello, I'm Alex, one of the medical students. Would it be okay if I ask you some questions about what brought you in today?"
+    },
+    {
+      "role": "patient",
+      "text": "Sorry, I hope I'm not wasting your time. It's this cough, it just won't go away, and I get so out of breath with it. The stairs are awful, and it keeps me up at night. I had a horrible cold a while back, I thought this was just the tail end of it."
+    },
+    {
+      "role": "student",
+      "text": "You're not wasting my time at all. That sounds really tiring. How long has this been going on?"
+    },
+    {
+      "role": "patient",
+      "text": "It's been about a month now. It comes in fits, and when it does I just can't catch my breath."
+    },
+    {
+      "role": "student",
+      "text": "Are you coughing anything up, or is it a dry cough?"
+    },
+    {
+      "role": "patient",
+      "text": "No, nothing comes up. It's a dry, tickly cough."
+    },
+    {
+      "role": "student",
+      "text": "You mentioned the stairs and the nights. Is it worse at any particular time, or does anything make it worse?"
+    },
+    {
+      "role": "patient",
+      "text": "The stairs are the worst, I have to stop halfway. And at night it wakes me up, I'm sitting up in bed coughing."
+    },
+    {
+      "role": "student",
+      "text": "And the cold you mentioned. When was that, and what was it like?"
+    },
+    {
+      "role": "patient",
+      "text": "About two months ago I had a horrible cold. Temperature, sore throat, blocked nose."
+    },
+    {
+      "role": "student",
+      "text": "Have you had any pain in your chest, or felt your heart racing?"
+    },
+    {
+      "role": "patient",
+      "text": "No, nothing like that."
+    },
+    {
+      "role": "student",
+      "text": "Do you have any long-term health problems that you see a doctor for?"
+    },
+    {
+      "role": "patient",
+      "text": "Well, I've got high blood pressure. For about ten years now."
+    },
+    {
+      "role": "student",
+      "text": "Do you take any regular medication for that, or anything else?"
+    },
+    {
+      "role": "patient",
+      "text": "Enalapril. One every morning."
+    },
+    {
+      "role": "student",
+      "text": "Are you allergic to any medicines?"
+    },
+    {
+      "role": "patient",
+      "text": "No, no allergies."
+    },
+    {
+      "role": "student",
+      "text": "Does anything run in your family, like heart or lung problems?"
+    },
+    {
+      "role": "patient",
+      "text": "My mum had high blood pressure too. Nothing with the lungs that I know of."
+    },
+    {
+      "role": "student",
+      "text": "Do you smoke at all? Roughly how much?"
+    },
+    {
+      "role": "patient",
+      "text": "About half a pack a day. Since my divorce, so sixteen years. I know, I know. It's not something serious, is it?"
+    },
+    {
+      "role": "student",
+      "text": "I can hear that you're worried, and that's completely understandable. I'm asking so we get the full picture, and we'll go through everything together. How about alcohol, do you drink at all?"
+    },
+    {
+      "role": "patient",
+      "text": "Just a glass of wine at the weekend."
+    },
+    {
+      "role": "student",
+      "text": "Any pets at home, or dust or chemicals at work?"
+    },
+    {
+      "role": "patient",
+      "text": "No pets, and it's just an office, no dust or chemicals."
+    },
+    {
+      "role": "student",
+      "text": "Have you noticed any whistling sound when you breathe?"
+    },
+    {
+      "role": "patient",
+      "text": "Oh gosh, I haven't really paid attention. Should I have?"
+    },
+    {
+      "role": "student",
+      "text": "Let me check I've got this right. For about a month you've had a dry cough that comes in fits with breathlessness, worse on the stairs and at night, and it started after a bad cold two months ago. You have high blood pressure, you take enalapril every morning, and you smoke about half a pack a day. Is that right?"
+    },
+    {
+      "role": "patient",
+      "text": "Yes, that's it. Sorry, it sounds like a lot when you say it like that."
+    },
+    {
+      "role": "student",
+      "text": "Not at all, that was really helpful. Is there anything else you're worried about, or anything I haven't asked?"
+    },
+    {
+      "role": "patient",
+      "text": "Just... is it because of the smoking?"
+    },
+    {
+      "role": "student",
+      "text": "That's a fair question. Next I'd like to listen to your chest, and then we'll talk about what might be causing this and what we can do about it together."
+    },
+    {
+      "role": "patient",
+      "text": "Okay. Thank you, really."
+    }
+  ],
+  "assessment": {
+    "student_turns": [
+      {
+        "turn": 0,
+        "asks_about": []
+      },
+      {
+        "turn": 2,
+        "asks_about": [
+          "F1"
+        ]
+      },
+      {
+        "turn": 4,
+        "asks_about": [
+          "F2"
+        ]
+      },
+      {
+        "turn": 6,
+        "asks_about": [
+          "F3"
+        ]
+      },
+      {
+        "turn": 8,
+        "asks_about": [
+          "F4"
+        ]
+      },
+      {
+        "turn": 10,
+        "asks_about": []
+      },
+      {
+        "turn": 12,
+        "asks_about": [
+          "F5"
+        ]
+      },
+      {
+        "turn": 14,
+        "asks_about": [
+          "F6"
+        ]
+      },
+      {
+        "turn": 16,
+        "asks_about": [
+          "F9"
+        ]
+      },
+      {
+        "turn": 18,
+        "asks_about": [
+          "F10"
+        ]
+      },
+      {
+        "turn": 20,
+        "asks_about": [
+          "F7"
+        ]
+      },
+      {
+        "turn": 22,
+        "asks_about": [
+          "F8"
+        ]
+      },
+      {
+        "turn": 24,
+        "asks_about": [
+          "F11"
+        ]
+      },
+      {
+        "turn": 26,
+        "asks_about": [
+          "F12"
+        ]
+      },
+      {
+        "turn": 28,
+        "asks_about": []
+      },
+      {
+        "turn": 30,
+        "asks_about": []
+      },
+      {
+        "turn": 32,
+        "asks_about": []
+      }
+    ],
+    "patient_turns": [
+      {
+        "turn": 1,
+        "mentions": [
+          {
+            "id": "F1",
+            "level": "vague"
+          },
+          {
+            "id": "F3",
+            "level": "vague"
+          },
+          {
+            "id": "F4",
+            "level": "vague"
+          }
+        ]
+      },
+      {
+        "turn": 3,
+        "mentions": [
+          {
+            "id": "F1",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 5,
+        "mentions": [
+          {
+            "id": "F2",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 7,
+        "mentions": [
+          {
+            "id": "F3",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 9,
+        "mentions": [
+          {
+            "id": "F4",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 11,
+        "mentions": []
+      },
+      {
+        "turn": 13,
+        "mentions": [
+          {
+            "id": "F5",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 15,
+        "mentions": [
+          {
+            "id": "F6",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 17,
+        "mentions": [
+          {
+            "id": "F9",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 19,
+        "mentions": [
+          {
+            "id": "F10",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 21,
+        "mentions": [
+          {
+            "id": "F7",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 23,
+        "mentions": [
+          {
+            "id": "F8",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 25,
+        "mentions": [
+          {
+            "id": "F11",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 27,
+        "mentions": [
+          {
+            "id": "F12",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 29,
+        "mentions": []
+      },
+      {
+        "turn": 31,
+        "mentions": []
+      },
+      {
+        "turn": 33,
+        "mentions": []
+      }
+    ],
+    "communication": {
+      "open_questions": {
+        "score": 2,
+        "note": "Opens with an open invitation."
+      },
+      "empathy": {
+        "score": 2,
+        "note": "Acknowledges the patient's worry about smoking."
+      },
+      "plain_language": {
+        "score": 2,
+        "note": "Everyday words throughout."
+      },
+      "final_summary": {
+        "score": 2,
+        "note": "Summarises and checks near the end."
+      }
+    },
+    "structure": {
+      "opening": {
+        "score": 2,
+        "note": "Introduces themselves and asks permission."
+      },
+      "logical_order": {
+        "score": 2,
+        "note": "Complaint first, then history, medication and habits."
+      },
+      "closing": {
+        "score": 2,
+        "note": "Asks about worries and explains next steps."
+      }
+    },
+    "strengths": [
+      "You acknowledged the patient's worry before moving on."
+    ],
+    "tips": [
+      {
+        "tip": "Start with an open question before narrowing down.",
+        "quote": "How long has this been going on?",
+        "turn": 2
+      },
+      {
+        "tip": "This quote is not in any student turn and must be dropped.",
+        "quote": "Tell me about your wheezing at night",
+        "turn": 26
+      },
+      {
+        "tip": "Quotes from the patient must be dropped.",
+        "quote": "It's a dry, tickly cough",
+        "turn": 5
+      }
+    ],
+    "suggested_questions": []
+  }
+}

@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from .avatars import AvatarError, ensure_avatar
 from .cases import CaseRepository
 from .conversation import ConversationError, PatientConversation, parse_history
+from .feedback import FeedbackCoach, FeedbackError, FeedbackModelError, parse_turns
 from .llm import BudgetExceededError, OpenAICallError
 from .pipeline.anonymizer import PipelineError
 from .pipeline.run import run_pipeline_events
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 api = Blueprint("api", __name__)
 cases = CaseRepository()
 conversation = PatientConversation(cases)
+feedback_coach = FeedbackCoach(cases)
 
 
 def error_response(message: str, status: int):
@@ -98,6 +100,36 @@ def respond():
             },
         }
     )
+
+
+@api.post("/feedback")
+def feedback():
+    """Body: {"scenario_id", "turns": [{"role": "student"|"patient", "text"}]} -> feedback report.
+    The report never contains a fact's clinical truth: covered facts carry the patient's own
+    words from the transcript, missed facts only their topic and a suggested question."""
+    if not request.is_json:
+        return error_response("Content-Type must be application/json.", 415)
+    payload: Any = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return error_response("Request body must be a JSON object.", 400)
+
+    scenario_id = payload.get("scenario_id")
+    if not isinstance(scenario_id, str) or not scenario_id.strip() or len(scenario_id) > 100:
+        return error_response("scenario_id must be a non-empty string of at most 100 characters.", 400)
+
+    try:
+        turns = parse_turns(payload.get("turns"))
+        report = feedback_coach.report(scenario_id.strip(), turns)
+    except FeedbackError as error:
+        return error_response(str(error), 400)
+    except KeyError:
+        return error_response("Case not found.", 404)
+    except BudgetExceededError as error:
+        return error_response(str(error), 429)
+    except (OpenAICallError, FeedbackModelError) as error:
+        return error_response(f"The feedback could not be generated: {error}", 502)
+
+    return jsonify({"data": report})
 
 
 # ---------------------------------------------------------------------------

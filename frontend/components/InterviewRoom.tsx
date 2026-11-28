@@ -8,6 +8,8 @@ import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 import type { Scenario } from "@/lib/scenarios";
 import { BrandLink } from "@/components/BrandLink";
+import FeedbackReportView from "@/components/FeedbackReport";
+import { fetchFeedback, type FeedbackState, type FeedbackTurn } from "@/lib/feedback";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
@@ -37,6 +39,9 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const sttRef = useRef<SttEngine | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
   const turnStartRef = useRef<number | null>(null);
+  // Set when the student ends the session: late replies and speech results are dropped.
+  const endedRef = useRef(false);
+  const feedbackAbortRef = useRef<AbortController | null>(null);
 
   const avatar = scenario.avatar;
   const agentName = scenario.patientName;
@@ -49,9 +54,15 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [latency, setLatency] = useState<TurnLatency | null>(null);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** Transcript of the ended session; while set, the feedback report replaces the interview. */
+  const [ended, setEnded] = useState<FeedbackTurn[] | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState>({ status: "loading" });
+  /** Bumped by "Interview again" so the idle video loads again. */
+  const [round, setRound] = useState(0);
 
   const connected = connection === "connected";
   const listening = activity === "listening";
+  const hasStudentTurn = messages.some((message) => message.role === "user");
 
   const pushMessage = useCallback((message: ChatMessage) => {
     messagesRef.current = [...messagesRef.current, message];
@@ -63,8 +74,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     sttRef.current = null;
 
     const manager = managerRef.current;
-    if (manager) await manager.disconnect().catch(() => undefined);
     managerRef.current = null;
+    if (manager) await manager.disconnect().catch(() => undefined);
 
     streamRef.current = null;
     if (liveVideoRef.current) liveVideoRef.current.srcObject = null;
@@ -76,6 +87,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   useEffect(() => {
     return () => {
       void managerRef.current?.disconnect();
+      feedbackAbortRef.current?.abort();
     };
   }, []);
 
@@ -190,7 +202,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     return () => {
       cancelled = true;
     };
-  }, [avatar, createManager]);
+  }, [avatar, createManager, round]);
 
   /** Make the avatar say `line`. Without an avatar the reply is shown as text only. */
   const speak = useCallback(async (line: string) => {
@@ -230,7 +242,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
 
   const sendToPatient = useCallback(async (message: string) => {
     const cleanMessage = message.trim();
-    if (!cleanMessage) return;
+    if (!cleanMessage || endedRef.current) return;
 
     // The backend adds the opening line itself, so only the turns after it are sent.
     const history = messagesRef.current
@@ -250,6 +262,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         body: JSON.stringify({ scenario_id: scenario.id, message: cleanMessage, history }),
       });
       const result = (await response.json().catch(() => ({}))) as RespondResult;
+      if (endedRef.current) return;
       if (!response.ok || !result.response) {
         throw new Error(result.error?.message ?? `The patient could not respond (${response.status}).`);
       }
@@ -259,6 +272,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       pushMessage({ id: nextId(), role: "assistant", content: result.response });
       await speak(result.response);
     } catch (caught) {
+      if (endedRef.current) return;
       turnStartRef.current = null;
       setActivity("idle");
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
@@ -307,6 +321,62 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     [sendToPatient, text],
   );
 
+  const requestFeedback = useCallback(async (turns: FeedbackTurn[]) => {
+    feedbackAbortRef.current?.abort();
+    const controller = new AbortController();
+    feedbackAbortRef.current = controller;
+    setFeedback({ status: "loading" });
+    const started = performance.now();
+    try {
+      const report = await fetchFeedback(scenario.id, turns, controller.signal);
+      if (controller.signal.aborted) return;
+      setFeedback({ status: "ready", report, totalMs: Math.round(performance.now() - started) });
+    } catch (caught) {
+      if (controller.signal.aborted) return;
+      setFeedback({
+        status: "error",
+        message: caught instanceof Error ? caught.message : "The feedback could not be generated.",
+      });
+    }
+  }, [scenario.id]);
+
+  // Ends the interview: closes the D-ID session and shows the feedback report in place
+  // of the interview right away, loading while the backend assesses the transcript.
+  const endSession = useCallback(() => {
+    endedRef.current = true;
+    turnStartRef.current = null;
+    const turns: FeedbackTurn[] = messagesRef.current.map(({ role, content }) => ({
+      role: role === "user" ? "student" : "patient",
+      text: content,
+    }));
+    void disconnect();
+    setError(null);
+    setTranscript("");
+    setEnded(turns);
+    if (turns.some((turn) => turn.role === "student")) void requestFeedback(turns);
+    else setFeedback({ status: "empty" });
+  }, [disconnect, requestFeedback]);
+
+  const retryFeedback = useCallback(() => {
+    if (ended) void requestFeedback(ended);
+  }, [ended, requestFeedback]);
+
+  const restart = useCallback(() => {
+    feedbackAbortRef.current?.abort();
+    feedbackAbortRef.current = null;
+    endedRef.current = false;
+    messagesRef.current = [];
+    setMessages([]);
+    setEnded(null);
+    setFeedback({ status: "loading" });
+    setLatency(null);
+    setTranscript("");
+    setText("");
+    setError(null);
+    setLiveVisible(false);
+    setRound((current) => current + 1);
+  }, []);
+
   const activityLabel = {
     idle: "Ready",
     listening: "Listening",
@@ -344,204 +414,216 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         </div>
       </header>
 
-      <section className="intro">
-        <div>
-          <p className="eyebrow">Patient interview</p>
-          <h1>{scenario.patientName}</h1>
-          <div className="intro-meta">
-            <span className={`difficulty difficulty-${scenario.difficulty}`}>
-              {DIFFICULTY_LABEL[scenario.difficulty]}
-            </span>
-            {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
-            <span>{scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span></span>
-          </div>
-        </div>
-        <p className="intro-copy">
-          <strong>Your task.</strong> {scenario.task} Ask clear questions, listen closely, and
-          follow the details that matter.
-        </p>
-      </section>
-
-      <div className="workspace">
-        <section className="patient-card" aria-label="Virtual patient">
-          <div className="patient-card-header">
+      {ended ? (
+        <FeedbackReportView
+          scenario={scenario}
+          turns={ended}
+          state={feedback}
+          onRetry={retryFeedback}
+          onRestart={restart}
+        />
+      ) : (
+        <>
+          <section className="intro">
             <div>
-              <span className="section-kicker">Virtual patient</span>
-              <h2>{agentName}</h2>
-            </div>
-            {connected && (
-              <span className={`activity activity-${activity}`} aria-live="polite">
-                <span className="activity-pulse" />
-                {activityLabel}
-              </span>
-            )}
-          </div>
-          {latencyLabel && (
-            <p className="turn-latency" aria-live="polite">
-              Last turn: {latencyLabel}
-            </p>
-          )}
-
-          <div className="video-frame">
-            <video ref={videoRef} poster={poster || undefined} autoPlay muted loop playsInline />
-            <video
-              ref={liveVideoRef}
-              className={`live-video ${liveVisible ? "live-video-visible" : ""}`}
-              autoPlay
-              playsInline
-            />
-            {!poster && !connected && (
-              <div className="video-empty">
-                <span className="avatar-placeholder" aria-hidden="true">
-                  <svg viewBox="0 0 48 48" fill="none">
-                    <circle cx="24" cy="18" r="8" />
-                    <path d="M10 40c1.8-8 6.5-12 14-12s12.2 4 14 12" />
-                  </svg>
+              <p className="eyebrow">Patient interview</p>
+              <h1>{scenario.patientName}</h1>
+              <div className="intro-meta">
+                <span className={`difficulty difficulty-${scenario.difficulty}`}>
+                  {DIFFICULTY_LABEL[scenario.difficulty]}
                 </span>
-                <strong>{avatar ? "Your patient will appear here" : "No avatar for this case yet"}</strong>
-                <span>{avatar ? "Connect when you are ready to begin." : "The interview runs as text chat."}</span>
+                {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
+                <span>{scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span></span>
               </div>
-            )}
-            <div className="video-vignette" />
-          </div>
-
-          <div className="patient-actions">
-            {!connected ? (
-              <button
-                className="button button-primary connect-button"
-                onClick={() => void connect()}
-                disabled={connection === "connecting"}
-              >
-                {connection === "connecting" ? (
-                  <span className="spinner" aria-hidden="true" />
-                ) : (
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M8 5v14l11-7L8 5Z" />
-                  </svg>
-                )}
-                {connection === "connecting" ? "Connecting patient…" : "Start session"}
-              </button>
-            ) : (
-              <>
-                <button
-                  className={`button talk-button ${listening ? "recording" : ""}`}
-                  onClick={() => void (listening ? stopListening() : startListening())}
-                  disabled={activity === "thinking" || activity === "talking"}
-                  aria-pressed={listening}
-                >
-                  <span className="mic-icon" aria-hidden="true">
-                    {listening ? (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
-                    )}
-                  </span>
-                  <span>
-                    <strong>{listening ? "Stop listening" : "Talk to patient"}</strong>
-                    <small>{listening ? "Finish your question" : "Press to start speaking"}</small>
-                  </span>
-                </button>
-                <button className="button button-quiet" onClick={() => void disconnect()}>
-                  End session
-                </button>
-              </>
-            )}
-          </div>
-        </section>
-
-        <aside className="conversation-card" aria-label="Conversation">
-          <div className="conversation-header">
-            <div>
-              <span className="section-kicker">Session notes</span>
-              <h2>Conversation</h2>
             </div>
-            <span className="privacy-note">
-              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                <rect x="4" y="8" width="12" height="9" rx="2" />
-                <path d="M7 8V6a3 3 0 0 1 6 0v2" />
+            <p className="intro-copy">
+              <strong>Your task.</strong> {scenario.task} Ask clear questions, listen closely, and
+              follow the details that matter.
+            </p>
+          </section>
+
+          <div className="workspace">
+            <section className="patient-card" aria-label="Virtual patient">
+              <div className="patient-card-header">
+                <div>
+                  <span className="section-kicker">Virtual patient</span>
+                  <h2>{agentName}</h2>
+                </div>
+                {connected && (
+                  <span className={`activity activity-${activity}`} aria-live="polite">
+                    <span className="activity-pulse" />
+                    {activityLabel}
+                  </span>
+                )}
+              </div>
+              {latencyLabel && (
+                <p className="turn-latency" aria-live="polite">
+                  Last turn: {latencyLabel}
+                </p>
+              )}
+
+              <div className="video-frame">
+                <video ref={videoRef} poster={poster || undefined} autoPlay muted loop playsInline />
+                <video
+                  ref={liveVideoRef}
+                  className={`live-video ${liveVisible ? "live-video-visible" : ""}`}
+                  autoPlay
+                  playsInline
+                />
+                {!poster && !connected && (
+                  <div className="video-empty">
+                    <span className="avatar-placeholder" aria-hidden="true">
+                      <svg viewBox="0 0 48 48" fill="none">
+                        <circle cx="24" cy="18" r="8" />
+                        <path d="M10 40c1.8-8 6.5-12 14-12s12.2 4 14 12" />
+                      </svg>
+                    </span>
+                    <strong>{avatar ? "Your patient will appear here" : "No avatar for this case yet"}</strong>
+                    <span>{avatar ? "Connect when you are ready to begin." : "The interview runs as text chat."}</span>
+                  </div>
+                )}
+                <div className="video-vignette" />
+              </div>
+
+              <div className="patient-actions">
+                {!connected ? (
+                  <button
+                    className="button button-primary connect-button"
+                    onClick={() => void connect()}
+                    disabled={connection === "connecting"}
+                  >
+                    {connection === "connecting" ? (
+                      <span className="spinner" aria-hidden="true" />
+                    ) : (
+                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                        <path d="M8 5v14l11-7L8 5Z" />
+                      </svg>
+                    )}
+                    {connection === "connecting" ? "Connecting patient…" : "Start session"}
+                  </button>
+                ) : (
+                  <button
+                    className={`button talk-button ${listening ? "recording" : ""}`}
+                    onClick={() => void (listening ? stopListening() : startListening())}
+                    disabled={activity === "thinking" || activity === "talking"}
+                    aria-pressed={listening}
+                  >
+                    <span className="mic-icon" aria-hidden="true">
+                      {listening ? (
+                        <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
+                      ) : (
+                        <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
+                      )}
+                    </span>
+                    <span>
+                      <strong>{listening ? "Stop listening" : "Talk to patient"}</strong>
+                      <small>{listening ? "Finish your question" : "Press to start speaking"}</small>
+                    </span>
+                  </button>
+                )}
+                {(connected || hasStudentTurn) && (
+                  <button className="button button-quiet" onClick={endSession}>
+                    End session
+                  </button>
+                )}
+              </div>
+            </section>
+
+            <aside className="conversation-card" aria-label="Conversation">
+              <div className="conversation-header">
+                <div>
+                  <span className="section-kicker">Session notes</span>
+                  <h2>Conversation</h2>
+                </div>
+                <span className="privacy-note">
+                  <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <rect x="4" y="8" width="12" height="9" rx="2" />
+                    <path d="M7 8V6a3 3 0 0 1 6 0v2" />
+                  </svg>
+                  Private session
+                </span>
+              </div>
+
+              <div className="conversation-body" aria-live="polite">
+                {messages.length > 0 ? (
+                  <div className="messages">
+                    {messages.slice(-8).map((message) => (
+                      <article className={`message message-${message.role ?? "assistant"}`} key={message.id}>
+                        <div className="message-author">
+                          <span className="message-avatar">
+                            {message.role === "user" ? "Y" : agentName.charAt(0).toUpperCase()}
+                          </span>
+                          <strong>{message.role === "user" ? "You" : agentName}</strong>
+                        </div>
+                        <p>{message.content}</p>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="conversation-empty">
+                    <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+                      <path d="M6 7h20v14H13l-7 5V7Z" />
+                      <path d="M11 12h10M11 16h7" />
+                    </svg>
+                    <strong>Your conversation will appear here</strong>
+                    <p>Begin with an open question, then follow up on what the patient tells you.</p>
+                  </div>
+                )}
+              </div>
+
+              {transcript && (
+                <div className="live-transcript">
+                  <span className="transcript-label">
+                    {listening && <span className="live-dot" />}
+                    {listening ? "Hearing you" : "Last question"}
+                  </span>
+                  <p>{transcript}</p>
+                </div>
+              )}
+
+              <form className="composer" onSubmit={submitText}>
+                <label className="sr-only" htmlFor="message-input">Message to patient</label>
+                <input
+                  id="message-input"
+                  value={text}
+                  onChange={(event) => setText(event.target.value)}
+                  placeholder={connected ? "Type a question…" : "Connect to begin the interview"}
+                  disabled={!connected}
+                />
+                <button
+                  className="send-button"
+                  type="submit"
+                  disabled={!connected || !text.trim()}
+                  aria-label="Send message"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="m4 4 17 8-17 8 3-8-3-8Z" /><path d="M7 12h14" />
+                  </svg>
+                </button>
+              </form>
+            </aside>
+          </div>
+
+          {!avatar && (
+            <div className="notice notice-warning" role="status">
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
               </svg>
-              Private session
-            </span>
-          </div>
-
-          <div className="conversation-body" aria-live="polite">
-            {messages.length > 0 ? (
-              <div className="messages">
-                {messages.slice(-8).map((message) => (
-                  <article className={`message message-${message.role ?? "assistant"}`} key={message.id}>
-                    <div className="message-author">
-                      <span className="message-avatar">
-                        {message.role === "user" ? "Y" : agentName.charAt(0).toUpperCase()}
-                      </span>
-                      <strong>{message.role === "user" ? "You" : agentName}</strong>
-                    </div>
-                    <p>{message.content}</p>
-                  </article>
-                ))}
+              <div>
+                <strong>Text-only interview</strong>
+                <p>This case has no D-ID avatar yet. Its avatar is created when the case is approved; for the built-in case run <code>.venv/bin/python -m ave_engine.avatars</code> in <code>backend/</code>.</p>
               </div>
-            ) : (
-              <div className="conversation-empty">
-                <svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
-                  <path d="M6 7h20v14H13l-7 5V7Z" />
-                  <path d="M11 12h10M11 16h7" />
-                </svg>
-                <strong>Your conversation will appear here</strong>
-                <p>Begin with an open question, then follow up on what the patient tells you.</p>
-              </div>
-            )}
-          </div>
-
-          {transcript && (
-            <div className="live-transcript">
-              <span className="transcript-label">
-                {listening && <span className="live-dot" />}
-                {listening ? "Hearing you" : "Last question"}
-              </span>
-              <p>{transcript}</p>
             </div>
           )}
-
-          <form className="composer" onSubmit={submitText}>
-            <label className="sr-only" htmlFor="message-input">Message to patient</label>
-            <input
-              id="message-input"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-              placeholder={connected ? "Type a question…" : "Connect to begin the interview"}
-              disabled={!connected}
-            />
-            <button
-              className="send-button"
-              type="submit"
-              disabled={!connected || !text.trim()}
-              aria-label="Send message"
-            >
+          {error && (
+            <div className="notice notice-error" role="alert">
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                <path d="m4 4 17 8-17 8 3-8-3-8Z" /><path d="M7 12h14" />
+                <circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" />
               </svg>
-            </button>
-          </form>
-        </aside>
-      </div>
-
-      {!avatar && (
-        <div className="notice notice-warning" role="status">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
-          </svg>
-          <div>
-            <strong>Text-only interview</strong>
-            <p>This case has no D-ID avatar yet. Its avatar is created when the case is approved; for the built-in case run <code>.venv/bin/python -m ave_engine.avatars</code> in <code>backend/</code>.</p>
-          </div>
-        </div>
-      )}
-      {error && (
-        <div className="notice notice-error" role="alert">
-          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" />
-          </svg>
-          <div><strong>Something went wrong</strong><p>{error}</p></div>
-        </div>
+              <div><strong>Something went wrong</strong><p>{error}</p></div>
+            </div>
+          )}
+        </>
       )}
 
       <footer className="footer">

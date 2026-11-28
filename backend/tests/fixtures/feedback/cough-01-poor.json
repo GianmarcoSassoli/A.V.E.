@@ -1,0 +1,158 @@
+{
+  "label": "Poor interview",
+  "expect": "poor",
+  "scenario_id": "cough-01-anxious-easy",
+  "note": "Margaret Doyle (anxious persona), easy level: the opening volunteers F1, F3 and F4. `assessment` is a hand-written model classification for the scoring tests.",
+  "turns": [
+    {
+      "role": "student",
+      "text": "What's the problem?"
+    },
+    {
+      "role": "patient",
+      "text": "Sorry, I hope I'm not wasting your time. It's this cough, it's been about a month now. It comes in fits, and when it does I just can't catch my breath. The stairs are the worst, and at night it wakes me up. I had a horrible cold about two months ago, temperature, sore throat, blocked nose. I thought this was just the tail end of it."
+    },
+    {
+      "role": "student",
+      "text": "Any dyspnea?"
+    },
+    {
+      "role": "patient",
+      "text": "Sorry, I don't know what that means."
+    },
+    {
+      "role": "student",
+      "text": "Meds?"
+    },
+    {
+      "role": "patient",
+      "text": "Just my blood pressure tablet."
+    },
+    {
+      "role": "student",
+      "text": "Okay. Could be COPD. We'll do spirometry. That's all."
+    },
+    {
+      "role": "patient",
+      "text": "It's not something serious, is it?"
+    },
+    {
+      "role": "student",
+      "text": "We'll see."
+    }
+  ],
+  "assessment": {
+    "student_turns": [
+      {
+        "turn": 0,
+        "asks_about": []
+      },
+      {
+        "turn": 2,
+        "asks_about": [
+          "F1"
+        ]
+      },
+      {
+        "turn": 4,
+        "asks_about": [
+          "F6"
+        ]
+      },
+      {
+        "turn": 6,
+        "asks_about": []
+      },
+      {
+        "turn": 8,
+        "asks_about": []
+      }
+    ],
+    "patient_turns": [
+      {
+        "turn": 1,
+        "mentions": [
+          {
+            "id": "F1",
+            "level": "full"
+          },
+          {
+            "id": "F3",
+            "level": "full"
+          },
+          {
+            "id": "F4",
+            "level": "full"
+          }
+        ]
+      },
+      {
+        "turn": 3,
+        "mentions": []
+      },
+      {
+        "turn": 5,
+        "mentions": [
+          {
+            "id": "F6",
+            "level": "vague"
+          },
+          {
+            "id": "F5",
+            "level": "vague"
+          }
+        ]
+      },
+      {
+        "turn": 7,
+        "mentions": []
+      }
+    ],
+    "communication": {
+      "open_questions": {
+        "score": 0,
+        "note": "Almost only closed questions."
+      },
+      "empathy": {
+        "score": 0,
+        "note": "The patient's worry is brushed off."
+      },
+      "plain_language": {
+        "score": 1,
+        "note": "Some medical terms."
+      },
+      "final_summary": {
+        "score": 0,
+        "note": "No summary."
+      }
+    },
+    "structure": {
+      "opening": {
+        "score": 0,
+        "note": "No greeting."
+      },
+      "logical_order": {
+        "score": 0,
+        "note": "Random order."
+      },
+      "closing": {
+        "score": 0,
+        "note": "Ends abruptly."
+      }
+    },
+    "strengths": [],
+    "tips": [
+      {
+        "tip": "Use everyday words instead of medical terms.",
+        "quote": "Any dyspnea?",
+        "turn": 2
+      },
+      {
+        "tip": "Respond to the patient's worry instead of brushing it off.",
+        "quote": "We'll see.",
+        "turn": 8
+      }
+    ],
+    "suggested_questions": []
+  }
+}

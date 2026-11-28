@@ -1,0 +1,260 @@
+"use client";
+
+import { DIFFICULTY_LABEL } from "@/lib/difficulty";
+import type { Scenario } from "@/lib/scenarios";
+import type {
+  CoveredFact,
+  CriterionResult,
+  FeedbackReport,
+  FeedbackState,
+  FeedbackTurn,
+  MissedFact,
+} from "@/lib/feedback";
+
+const LEVEL_LABEL = { full: "Uncovered", vague: "Only vague", none: "Missed" } as const;
+
+type Props = {
+  scenario: Scenario;
+  turns: FeedbackTurn[];
+  state: FeedbackState;
+  onRetry: () => void;
+  onRestart: () => void;
+};
+
+/** The feedback report shown in place of the interview once the student ends the session. */
+export default function FeedbackReportView({ scenario, turns, state, onRetry, onRestart }: Props) {
+  return (
+    <>
+      <section className="intro">
+        <div>
+          <p className="eyebrow">Interview feedback</p>
+          <h1>{scenario.patientName}</h1>
+          <div className="intro-meta">
+            <span className={`difficulty difficulty-${scenario.difficulty}`}>
+              {DIFFICULTY_LABEL[scenario.difficulty]}
+            </span>
+            {scenario.uploaded && <span className="uploaded-badge">Uploaded</span>}
+            <span>{scenario.ageLabel} · <span className="capitalize">{scenario.sex}</span></span>
+          </div>
+        </div>
+        <p className="intro-copy">
+          <strong>How this is scored.</strong> The AI only reads the transcript and labels what
+          happened. The scores are then calculated in code from the case checklist, so the same
+          interview always gets the same score.
+        </p>
+      </section>
+
+      {state.status === "loading" && (
+        <div className="feedback-loading" role="status">
+          <span className="spinner spinner-dark" aria-hidden="true" />
+          Reviewing your interview…
+        </div>
+      )}
+
+      {state.status === "empty" && (
+        <div className="notice notice-warning" role="status">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 8v5M12 16.5v.5" />
+          </svg>
+          <div>
+            <strong>No interview to review</strong>
+            <p>You ended the session before asking the patient anything, so there is no feedback yet.</p>
+            <button className="button button-primary feedback-retry" onClick={onRestart}>
+              Start a new interview
+            </button>
+          </div>
+        </div>
+      )}
+
+      {state.status === "error" && (
+        <div className="notice notice-error" role="alert">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" /><path d="M12 7v6M12 17h.01" />
+          </svg>
+          <div>
+            <strong>Feedback could not be generated</strong>
+            <p>{state.message}</p>
+            <button className="button button-quiet feedback-retry" onClick={onRetry}>Try again</button>
+          </div>
+        </div>
+      )}
+
+      {state.status === "ready" && <Report report={state.report} onRestart={onRestart} />}
+
+      {turns.length > 0 && state.status !== "empty" && (
+        <details className="feedback-card feedback-transcript">
+          <summary>Transcript ({turns.length} turns)</summary>
+          <ol>
+            {turns.map((turn, index) => (
+              <li key={index} className={`transcript-turn transcript-${turn.role}`}>
+                <span className="transcript-who">{turn.role === "student" ? "You" : scenario.patientName}</span>
+                <p>{turn.text}</p>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+
+      {state.status === "ready" && (
+        <p className="turn-latency feedback-meta">
+          {state.report.meta.model} · OpenAI {seconds(state.report.meta.llm_ms)} · report {seconds(state.totalMs)}
+          {state.report.meta.source === "cache" ? " (cached)" : state.report.meta.source === "mock" ? " (mock)" : ""}
+        </p>
+      )}
+    </>
+  );
+}
+
+function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () => void }) {
+  const facts: (CoveredFact | MissedFact)[] = [...report.facts_covered, ...report.facts_missed].sort((a, b) =>
+    a.id.localeCompare(b.id, undefined, { numeric: true }),
+  );
+  const hasKeyFacts = facts.some((fact) => fact.key);
+  const areas = [
+    { id: "history", label: "History taking" },
+    { id: "communication", label: "Communication" },
+    { id: "structure", label: "Structure" },
+  ] as const;
+
+  return (
+    <>
+      <section className="feedback-card score-panel" aria-label="Score">
+        <div className={`score-total score-${band(report.total_score)}`}>
+          <strong>{report.total_score}</strong>
+          <span>out of 100</span>
+        </div>
+        <div className="score-areas">
+          {areas.map((area) => {
+            const value = report.area_scores[area.id];
+            return (
+              <div className="score-area" key={area.id}>
+                <div className="score-area-label">
+                  <span>{area.label}</span>
+                  <span>
+                    <strong>{value}</strong>
+                    <small> · {Math.round(report.area_weights[area.id] * 100)}% of total</small>
+                  </span>
+                </div>
+                <div className="score-bar">
+                  <span className={`score-fill score-${band(value)}`} style={{ width: `${value}%` }} />
+                </div>
+              </div>
+            );
+          })}
+          <p className="score-caption">
+            {report.facts_covered.length} of {facts.length} case facts uncovered in full.
+            {hasKeyFacts && " Key facts count double."} Facts that came out only vaguely, or that the
+            patient mentioned without being asked, count half.
+          </p>
+        </div>
+        <button className="button button-primary score-again" onClick={onRestart}>
+          Interview again
+        </button>
+      </section>
+
+      <div className="feedback-grid">
+        <section className="feedback-card" aria-label="History checklist">
+          <span className="section-kicker">History taking</span>
+          <h2>Case checklist</h2>
+          <ul className="fact-list">
+            {facts.map((fact) => (
+              <FactRow key={fact.id} fact={fact} />
+            ))}
+          </ul>
+        </section>
+
+        <div className="feedback-stack">
+          <CriteriaCard kicker="Communication" title="How you talked" items={report.communication} />
+          <CriteriaCard kicker="Structure" title="How you ran the interview" items={report.structure} />
+        </div>
+      </div>
+
+      <div className="feedback-grid">
+        <section className="feedback-card" aria-label="Strengths">
+          <span className="section-kicker">Keep doing</span>
+          <h2>Strengths</h2>
+          {report.strengths.length ? (
+            <ul className="strength-list">
+              {report.strengths.map((strength, index) => (
+                <li key={index}>{strength}</li>
+              ))}
+            </ul>
+          ) : (
+            <p className="feedback-empty">No clear strengths this time.</p>
+          )}
+        </section>
+
+        <section className="feedback-card" aria-label="Tips">
+          <span className="section-kicker">Next time</span>
+          <h2>Things to work on</h2>
+          {report.tips.length ? (
+            <ol className="tip-list">
+              {report.tips.map((tip, index) => (
+                <li key={index}>
+                  <p>{tip.tip}</p>
+                  <blockquote>“{tip.quote}”</blockquote>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p className="feedback-empty">No tips with a verified quote from your transcript.</p>
+          )}
+        </section>
+      </div>
+    </>
+  );
+}
+
+function FactRow({ fact }: { fact: CoveredFact | MissedFact }) {
+  return (
+    <li className={`fact fact-${fact.level}`}>
+      <span className="fact-icon" aria-hidden="true">
+        {fact.level === "full" ? "✓" : fact.level === "vague" ? "~" : "✕"}
+      </span>
+      <div>
+        <div className="fact-head">
+          <strong>{fact.topic}</strong>
+          {fact.key && <span className="fact-key">Key</span>}
+          <span className="fact-level">{LEVEL_LABEL[fact.level]}</span>
+        </div>
+        {fact.level === "full" ? (
+          <p className="fact-evidence">“{fact.evidence}”</p>
+        ) : (
+          <p className="fact-suggestion">
+            Try asking: <em>“{fact.suggested_question}”</em>
+          </p>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function CriteriaCard({ kicker, title, items }: { kicker: string; title: string; items: CriterionResult[] }) {
+  return (
+    <section className="feedback-card" aria-label={kicker}>
+      <span className="section-kicker">{kicker}</span>
+      <h2>{title}</h2>
+      <ul className="criteria-list">
+        {items.map((item) => (
+          <li key={item.id}>
+            <div className="criterion-head">
+              <strong>{item.label}</strong>
+              <span className={`criterion-score score-${band((item.score / item.max) * 100)}`}>
+                {item.score}/{item.max}
+              </span>
+            </div>
+            {item.note && <p>{item.note}</p>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function band(value: number) {
+  return value >= 75 ? "good" : value >= 45 ? "fair" : "poor";
+}
+
+function seconds(ms: number) {
+  return `${(ms / 1000).toFixed(1)} s`;
+}
