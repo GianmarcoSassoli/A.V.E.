@@ -11,7 +11,7 @@ import { BrandLink } from "@/components/BrandLink";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
-type ChatMessage = { id: string; role: "user" | "assistant"; content: string; opening?: boolean };
+type ChatMessage = { id: string; role: "user" | "assistant"; content: string };
 /** Per-turn timing, kept visible during the demo (MVP 10). */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
 /** The emotion the backend gave the last reply; shown next to the latency while we tune it. */
@@ -38,6 +38,11 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const managerRef = useRef<AgentManager | null>(null);
+  // The D-ID connection, opened on the student's first action (talk button or text box).
+  // The student speaks first, so it has the greeting and OpenAI's first answer to finish
+  // connecting; only speaking an answer waits for it. Not on page load: every open page
+  // would hold a D-ID session ("Max user sessions reached").
+  const liveRef = useRef<Promise<AgentManager> | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
@@ -56,7 +61,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
 
-  const connected = connection === "connected";
+  const sessionOpen = connection !== "disconnected";
   const listening = activity === "listening";
 
   const pushMessage = useCallback((message: ChatMessage) => {
@@ -69,6 +74,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     sttRef.current = null;
 
     const manager = managerRef.current;
+    liveRef.current = null;
     if (manager) await manager.disconnect().catch(() => undefined);
     managerRef.current = null;
 
@@ -147,6 +153,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         onConnectionStateChange(state, reason) {
           if (state === "connected") setConnection("connected");
           if (["closed", "completed", "disconnected", "fail"].includes(state)) {
+            liveRef.current = null;
             setConnection("disconnected");
             setActivity("idle");
           }
@@ -198,15 +205,45 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     };
   }, [avatar, createManager]);
 
-  /** Make the avatar say `line`, in the emotional `voice` when given. Without an avatar
-   * the reply is shown as text only. */
+  /** The connected D-ID manager: opens the connection, or joins the attempt under way. */
+  const startLive = useCallback(() => {
+    if (!liveRef.current) {
+      setConnection("connecting");
+      const attempt = (async () => {
+        const manager = managerRef.current ?? (await createManager());
+        managerRef.current = manager;
+        setPoster(manager.agent.thumbnail || "");
+        await manager.connect();
+        return manager;
+      })().catch((caught: unknown) => {
+        if (liveRef.current === attempt) liveRef.current = null;
+        managerRef.current = null;
+        setConnection("disconnected");
+        throw caught;
+      });
+      liveRef.current = attempt;
+    }
+    return liveRef.current;
+  }, [createManager]);
+
+  /** Make the avatar say `line`, in the emotional `voice` when given. Waits for the D-ID
+   * connection only if it is not open yet. Without an avatar the reply is text only. */
   const speak = useCallback(async (line: string, voice?: TtsProvider | null) => {
-    const manager = managerRef.current;
-    if (!avatar || !manager) {
+    if (!avatar) {
       setActivity("idle");
       return;
     }
     setActivity("thinking");
+    let manager: AgentManager;
+    try {
+      manager = await startLive();
+    } catch (caught) {
+      setActivity("idle");
+      setError(`The patient's video could not connect, so the answer is shown as text only. ${
+        caught instanceof Error ? caught.message : ""
+      }`.trim());
+      return;
+    }
     if (!voice) {
       await manager.speak({ type: "text", input: line });
       return;
@@ -218,41 +255,21 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       console.warn("D-ID rejected the emotional voice, speaking plainly instead.", voice, caught);
       await manager.speak({ type: "text", input: line });
     }
-  }, [avatar]);
+  }, [avatar, startLive]);
 
-  const connect = useCallback(async () => {
-    setConnection("connecting");
-    setError(null);
-
-    try {
-      if (avatar) {
-        const manager = managerRef.current ?? (await createManager());
-        managerRef.current = manager;
-        setPoster(manager.agent.thumbnail || "");
-        await manager.connect();
-      }
-      setConnection("connected");
-
-      // The patient opens the consultation with the case's opening line.
-      if (messagesRef.current.length === 0 && scenario.openingLine) {
-        pushMessage({ id: nextId(), role: "assistant", content: scenario.openingLine, opening: true });
-        await speak(scenario.openingLine, avatar?.voice);
-      }
-    } catch (caught) {
-      managerRef.current = null;
-      setConnection("disconnected");
+  /** Start connecting D-ID in the background as soon as the student starts their turn. */
+  const warmUp = useCallback(() => {
+    if (!avatar || liveRef.current) return;
+    void startLive().catch((caught: unknown) => {
       setError(caught instanceof Error ? caught.message : "Could not connect to D-ID.");
-    }
-  }, [avatar, createManager, pushMessage, scenario.openingLine, speak]);
+    });
+  }, [avatar, startLive]);
 
   const sendToPatient = useCallback(async (message: string) => {
     const cleanMessage = message.trim();
     if (!cleanMessage) return;
 
-    // The backend adds the opening line itself, so only the turns after it are sent.
-    const history = messagesRef.current
-      .filter((item) => !item.opening)
-      .map(({ role, content }) => ({ role, content }));
+    const history = messagesRef.current.map(({ role, content }) => ({ role, content }));
 
     setTranscript(cleanMessage);
     pushMessage({ id: nextId(), role: "user", content: cleanMessage });
@@ -286,6 +303,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const startListening = useCallback(() => {
     setError(null);
     setTranscript("");
+    warmUp();
 
     // Transcribe in the browser, then send the text to the patient engine.
     const stt = getSttEngine("en-US", ({ text: finalText }) => {
@@ -308,7 +326,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       },
     });
     setActivity("listening");
-  }, [sendToPatient]);
+  }, [sendToPatient, warmUp]);
 
   const stopListening = useCallback(() => {
     sttRef.current?.stop();
@@ -388,12 +406,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               <span className="section-kicker">Virtual patient</span>
               <h2>{agentName}</h2>
             </div>
-            {connected && (
-              <span className={`activity activity-${activity}`} aria-live="polite">
-                <span className="activity-pulse" />
-                {activityLabel}
-              </span>
-            )}
+            <span className={`activity activity-${activity}`} aria-live="polite">
+              <span className="activity-pulse" />
+              {activityLabel}
+            </span>
           </div>
           {latencyLabel && (
             <p className="turn-latency" aria-live="polite">
@@ -409,7 +425,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               autoPlay
               playsInline
             />
-            {!poster && !connected && (
+            {!poster && (
               <div className="video-empty">
                 <span className="avatar-placeholder" aria-hidden="true">
                   <svg viewBox="0 0 48 48" fill="none">
@@ -418,52 +434,35 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   </svg>
                 </span>
                 <strong>{avatar ? "Your patient will appear here" : "No avatar for this case yet"}</strong>
-                <span>{avatar ? "Connect when you are ready to begin." : "The interview runs as text chat."}</span>
+                <span>{avatar ? "Press “Talk to patient” and greet them to begin." : "The interview runs as text chat."}</span>
               </div>
             )}
             <div className="video-vignette" />
           </div>
 
           <div className="patient-actions">
-            {!connected ? (
-              <button
-                className="button button-primary connect-button"
-                onClick={() => void connect()}
-                disabled={connection === "connecting"}
-              >
-                {connection === "connecting" ? (
-                  <span className="spinner" aria-hidden="true" />
+            <button
+              className={`button talk-button ${listening ? "recording" : ""}`}
+              onClick={() => void (listening ? stopListening() : startListening())}
+              disabled={activity === "thinking" || activity === "talking"}
+              aria-pressed={listening}
+            >
+              <span className="mic-icon" aria-hidden="true">
+                {listening ? (
+                  <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
                 ) : (
-                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                    <path d="M8 5v14l11-7L8 5Z" />
-                  </svg>
+                  <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
                 )}
-                {connection === "connecting" ? "Connecting patient…" : "Start session"}
+              </span>
+              <span>
+                <strong>{listening ? "Stop listening" : "Talk to patient"}</strong>
+                <small>{listening ? "Finish your question" : "Press to start speaking"}</small>
+              </span>
+            </button>
+            {sessionOpen && (
+              <button className="button button-quiet" onClick={() => void disconnect()}>
+                End session
               </button>
-            ) : (
-              <>
-                <button
-                  className={`button talk-button ${listening ? "recording" : ""}`}
-                  onClick={() => void (listening ? stopListening() : startListening())}
-                  disabled={activity === "thinking" || activity === "talking"}
-                  aria-pressed={listening}
-                >
-                  <span className="mic-icon" aria-hidden="true">
-                    {listening ? (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="7" y="7" width="10" height="10" rx="2" /></svg>
-                    ) : (
-                      <svg viewBox="0 0 24 24" fill="none"><rect x="9" y="3" width="6" height="11" rx="3" /><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M9 21h6" /></svg>
-                    )}
-                  </span>
-                  <span>
-                    <strong>{listening ? "Stop listening" : "Talk to patient"}</strong>
-                    <small>{listening ? "Finish your question" : "Press to start speaking"}</small>
-                  </span>
-                </button>
-                <button className="button button-quiet" onClick={() => void disconnect()}>
-                  End session
-                </button>
-              </>
             )}
           </div>
         </section>
@@ -505,7 +504,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   <path d="M11 12h10M11 16h7" />
                 </svg>
                 <strong>Your conversation will appear here</strong>
-                <p>Begin with an open question, then follow up on what the patient tells you.</p>
+                <p>The patient is waiting for you: greet them and ask what brings them in, then follow up on what they tell you.</p>
               </div>
             )}
           </div>
@@ -526,13 +525,13 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               id="message-input"
               value={text}
               onChange={(event) => setText(event.target.value)}
-              placeholder={connected ? "Type a question…" : "Connect to begin the interview"}
-              disabled={!connected}
+              placeholder="Type a question…"
+              onFocus={warmUp}
             />
             <button
               className="send-button"
               type="submit"
-              disabled={!connected || !text.trim()}
+              disabled={!text.trim()}
               aria-label="Send message"
             >
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">

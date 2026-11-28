@@ -99,7 +99,7 @@ def _built_in_sheet(context: dict[str, Any], difficulty: str, global_rules: dict
             "how_you_sound": persona.get("voice_direction"),
             "questions_you_may_ask": persona.get("own_questions", []),
         },
-        "your_opening_line_already_said": persona["opening_line"],
+        "what_you_came_in_with": persona["opening_line"],
         "facts": facts,
         "things_you_do_not_have": [d["topic"] for d in case.get("denials", [])],
         "words_you_never_use": case.get("jargon", []),
@@ -144,7 +144,7 @@ def _uploaded_sheet(case_file) -> str:
             "mood_today": persona.emotional_state,
             **({"temperament": sheet_section(case_file.temperament)} if case_file.temperament else {}),
         },
-        "your_opening_line_already_said": persona.opening_line,
+        "what_you_came_in_with": persona.opening_line,
         "facts": facts,
         "things_you_do_not_have": content.denials,
         "words_you_never_use": content.jargon,
@@ -175,18 +175,13 @@ class PatientConversation:
         p = preset(scenario.get("temperament")) if scenario else None
         return p.max_intensity if p else None
 
-    def opening_line(self, scenario_id: str) -> str | None:
-        scenario = self._cases.get_scenario(scenario_id)
-        return scenario.get("openingLine") if scenario else None
-
     def reply(self, scenario_id: str, history: list[Turn], message: str) -> PatientReply:
         sheet = self.case_sheet(scenario_id)
         if sheet is None:
             raise KeyError(scenario_id)
-        opening = self.opening_line(scenario_id)
-
-        turns = [Turn("assistant", opening)] if opening else []
-        turns += history[-MAX_HISTORY_MESSAGES:]
+        # The student speaks first (a real consultation starts with the doctor's greeting);
+        # the opening line is in the case sheet as what the patient came in with.
+        turns = list(history[-MAX_HISTORY_MESSAGES:])
         turns.append(Turn("user", message))
         messages = [ChatMessage(role=t.role, content=_mint(t.content)) for t in turns]  # type: ignore[arg-type]
 
