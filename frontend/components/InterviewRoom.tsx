@@ -41,10 +41,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const liveVideoRef = useRef<HTMLVideoElement>(null);
   const managerRef = useRef<AgentManager | null>(null);
-  // The D-ID connection, opened on the student's first action (talk button or text box).
-  // The student speaks first, so it has the greeting and OpenAI's first answer to finish
-  // connecting; only speaking an answer waits for it. Not on page load: every open page
-  // would hold a D-ID session ("Max user sessions reached").
+  // The D-ID connection, opened as soon as the interview page opens, so the patient is
+  // live before the student's first question; a loading cover hides the panel until it
+  // is. Each open interview page holds one D-ID session: it is closed when the student
+  // leaves the page or ends the session.
   const liveRef = useRef<Promise<AgentManager> | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const sttRef = useRef<SttEngine | null>(null);
@@ -75,6 +75,14 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [feedback, setFeedback] = useState<FeedbackState>({ status: "loading" });
   /** Bumped by "Interview again" so the idle video loads again. */
   const [round, setRound] = useState(0);
+  /** The idle loop is on screen and moving (not just loading or stalled). */
+  const [idleMoving, setIdleMoving] = useState(false);
+  /** Set when the D-ID connection failed: the cover then offers a retry or text only. */
+  const [liveFailed, setLiveFailed] = useState<string | null>(null);
+  /** True once the patient was live; a later drop then reconnects by itself. */
+  const wasLiveRef = useRef(false);
+  /** warmUp, for the page-load effect that runs before it is defined. */
+  const warmUpRef = useRef<() => void>(() => undefined);
 
   const sessionOpen = connection !== "disconnected";
   const listening = activity === "listening";
@@ -191,7 +199,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
             setActivity("idle");
           }
           if (state === "fail") {
-            setError(reason || "The D-ID real-time connection failed.");
+            setLiveFailed(reason || "The D-ID real-time connection failed.");
           }
         },
         onAgentActivityStateChange(state) {
@@ -202,13 +210,16 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           else setActivity((current) => (current === "listening" ? current : "idle"));
         },
         onError(sdkError) {
-          setError(sdkError.message || "The D-ID SDK reported an error.");
+          const message = sdkError.message || "The D-ID SDK reported an error.";
+          // Before the patient was ever live, the loading cover shows it with a retry.
+          if (wasLiveRef.current) setError(message);
+          else setLiveFailed(message);
         },
       },
     });
   }, [avatar]);
 
-  // Show the patient's avatar as soon as the page opens.
+  // Show the patient's avatar and connect to it as soon as the page opens.
   useEffect(() => {
     if (!avatar) return;
     let cancelled = false;
@@ -227,10 +238,13 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
           video.muted = true;
           void video.play().catch(() => undefined);
         }
+        // Open the real-time connection right away, so the patient is live before
+        // the student's first question.
+        warmUpRef.current();
       })
       .catch((caught) => {
         if (!cancelled) {
-          setError(caught instanceof Error ? caught.message : "Could not load the patient from D-ID.");
+          setLiveFailed(caught instanceof Error && caught.message ? caught.message : "Could not load the patient from D-ID.");
         }
       });
     return () => {
@@ -295,10 +309,43 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
    * background as soon as they start their turn. */
   const warmUp = useCallback(() => {
     if (!avatar || liveRef.current || endedRef.current) return;
+    setLiveFailed(null);
     void startLive().catch((caught: unknown) => {
-      setError(caught instanceof Error ? caught.message : "Could not connect to D-ID.");
+      if (endedRef.current) return;
+      setLiveFailed(caught instanceof Error && caught.message ? caught.message : "Could not connect to D-ID.");
     });
   }, [avatar, startLive]);
+
+  useEffect(() => {
+    warmUpRef.current = warmUp;
+  }, [warmUp]);
+
+  // The patient is ready once the connection is open and the idle loop is moving.
+  const avatarReady = Boolean(avatar) && connection === "connected" && idleMoving;
+  const avatarLoading = Boolean(avatar) && !avatarReady && !liveFailed;
+  useEffect(() => {
+    if (avatarReady) wasLiveRef.current = true;
+  }, [avatarReady]);
+
+  // A dropped connection (e.g. a D-ID session timeout) reconnects by itself while the
+  // page is open; a failed one waits for the student's retry.
+  useEffect(() => {
+    if (!avatar || ended || liveFailed || connection !== "disconnected" || !wasLiveRef.current) return;
+    warmUp();
+  }, [avatar, connection, ended, liveFailed, warmUp]);
+
+  // Closing the tab or leaving the site does not unmount React: close the session too.
+  useEffect(() => {
+    const close = () => void managerRef.current?.disconnect();
+    window.addEventListener("pagehide", close);
+    return () => window.removeEventListener("pagehide", close);
+  }, []);
+
+  const retryLive = useCallback(() => {
+    setLiveFailed(null);
+    setError(null);
+    warmUp();
+  }, [warmUp]);
 
   const sendToPatient = useCallback(async (message: string) => {
     const cleanMessage = message.trim();
@@ -444,6 +491,9 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setText("");
     setError(null);
     setLiveVisible(false);
+    setIdleMoving(false);
+    setLiveFailed(null);
+    wasLiveRef.current = false;
     setRound((current) => current + 1);
   }, []);
 
@@ -509,14 +559,31 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               </div>
 
               <div className="video-frame">
-                <video ref={videoRef} poster={poster || undefined} autoPlay muted loop playsInline />
+                <video
+                  ref={videoRef}
+                  poster={poster || undefined}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  onPlaying={(event) => {
+                    // "playing" can fire before a frame is painted: wait for the first one.
+                    const video = event.currentTarget as HTMLVideoElement & {
+                      requestVideoFrameCallback?: (callback: () => void) => number;
+                    };
+                    if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(() => setIdleMoving(true));
+                    else setIdleMoving(true);
+                  }}
+                  onWaiting={() => setIdleMoving(false)}
+                  onStalled={() => setIdleMoving(false)}
+                />
                 <video
                   ref={liveVideoRef}
                   className={`live-video ${liveVisible ? "live-video-visible" : ""}`}
                   autoPlay
                   playsInline
                 />
-                {!poster && (
+                {!avatar && (
                   <div className="video-empty">
                     <span className="avatar-placeholder" aria-hidden="true">
                       <svg viewBox="0 0 48 48" fill="none">
@@ -529,13 +596,47 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   </div>
                 )}
                 <div className="video-vignette" />
+                {avatar && (
+                  <div
+                    className={`avatar-cover ${avatarLoading || liveFailed ? "avatar-cover-visible" : ""}`}
+                    role="status"
+                    aria-hidden={!(avatarLoading || liveFailed)}
+                  >
+                    {liveFailed ? (
+                      <>
+                        <strong>The patient’s video could not connect</strong>
+                        <span>{liveFailed}</span>
+                        <div className="avatar-cover-actions">
+                          <button type="button" className="button button-primary" onClick={retryLive}>
+                            Try again
+                          </button>
+                          <span>or keep going: the patient answers in the chat.</span>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <span className="avatar-loader" aria-hidden="true">
+                          <span /><span /><span />
+                        </span>
+                        <strong>
+                          {!idleMoving
+                            ? `Bringing in ${agentName.split(" ")[0]}…`
+                            : wasLiveRef.current
+                              ? "Reconnecting…"
+                              : "Connecting to the patient…"}
+                        </strong>
+                        <span>This takes a few seconds. You can start once the patient is ready.</span>
+                      </>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="patient-actions">
                 <button
                   className={`button talk-button ${listening ? "recording" : ""}`}
                   onClick={() => void (listening ? stopListening() : startListening())}
-                  disabled={activity === "thinking" || activity === "talking"}
+                  disabled={avatarLoading || activity === "thinking" || activity === "talking"}
                   aria-pressed={listening}
                 >
                   <span className="mic-icon" aria-hidden="true">
@@ -624,13 +725,13 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   id="message-input"
                   value={text}
                   onChange={(event) => setText(event.target.value)}
-                  placeholder="Type a question…"
+                  placeholder={avatarLoading ? "The patient is getting ready…" : "Type a question…"}
                   onFocus={warmUp}
                 />
                 <button
                   className="send-button"
                   type="submit"
-                  disabled={!text.trim()}
+                  disabled={!text.trim() || avatarLoading}
                   aria-label="Send message"
                 >
                   <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
