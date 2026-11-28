@@ -65,6 +65,9 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [liveVisible, setLiveVisible] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const conversationRef = useRef<HTMLDivElement>(null);
+  /** Follow new messages only while the student is at the bottom, not while reading back. */
+  const followChatRef = useRef(true);
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   /** Transcript of the ended session; while set, the feedback report replaces the interview. */
@@ -97,6 +100,15 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setConnection("disconnected");
     setActivity("idle");
   }, []);
+
+  // Keep the latest message in view. A question the student just asked always scrolls
+  // down; a patient reply only does if the student has not scrolled up to read.
+  useEffect(() => {
+    const body = conversationRef.current;
+    if (!body || messages.length === 0) return;
+    if (messages[messages.length - 1].role === "user") followChatRef.current = true;
+    if (followChatRef.current) body.scrollTo({ top: body.scrollHeight, behavior: "smooth" });
+  }, [messages]);
 
   useEffect(() => {
     endedRef.current = false;
@@ -561,10 +573,18 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                 </span>
               </div>
 
-              <div className="conversation-body" aria-live="polite">
+              <div
+                className="conversation-body"
+                aria-live="polite"
+                ref={conversationRef}
+                onScroll={(event) => {
+                  const body = event.currentTarget;
+                  followChatRef.current = body.scrollHeight - body.scrollTop - body.clientHeight < 80;
+                }}
+              >
                 {messages.length > 0 ? (
                   <div className="messages">
-                    {messages.slice(-8).map((message) => (
+                    {messages.map((message) => (
                       <article className={`message message-${message.role ?? "assistant"}`} key={message.id}>
                         <div className="message-author">
                           <span className="message-avatar">
