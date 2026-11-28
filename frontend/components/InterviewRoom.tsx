@@ -9,14 +9,17 @@ import { PUBLIC_BACKEND_URL } from "@/lib/backend";
 import type { Scenario } from "@/lib/scenarios";
 import { BrandLink } from "@/components/BrandLink";
 import FeedbackReportView from "@/components/FeedbackReport";
-import SpokenText from "@/components/SpokenText";
+import SpokenText, { DEFAULT_MS_PER_CHAR, measuredMsPerChar, speechChars } from "@/components/SpokenText";
+import { createVoiceMeter, type VoiceMeter } from "@/lib/voiceMeter";
 import { fetchFeedback, type FeedbackState, type FeedbackTurn } from "@/lib/feedback";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
 /** How a patient reply is shown while the avatar says it: hidden until the voice starts,
  * then word by word in step with it. A message without `speech` is shown in full. */
-type Speech = { phase: "waiting"; rate: number } | { phase: "speaking"; rate: number; startedAt: number };
+type Speech =
+  | { phase: "waiting"; rate: number; msPerChar: number }
+  | { phase: "speaking"; rate: number; msPerChar: number; startedAt: number };
 type ChatMessage = { id: string; role: "user" | "assistant"; content: string; speech?: Speech };
 /** Per-turn timing retained in the console for diagnostics. */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
@@ -118,6 +121,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const pendingSpeechRef = useRef<string | null>(null);
   const speakingRef = useRef<string | null>(null);
   const speechTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The avatar's audio, which the reply text follows while it is spoken. */
+  const meterRef = useRef<VoiceMeter | null>(null);
+  /** The patient's speaking pace at normal rate, learnt from each reply this session. */
+  const paceRef = useRef(DEFAULT_MS_PER_CHAR);
 
   const clearSpeechTimeout = useCallback(() => {
     if (speechTimeoutRef.current) clearTimeout(speechTimeoutRef.current);
@@ -140,9 +147,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     pendingSpeechRef.current = null;
     speakingRef.current = id;
     clearSpeechTimeout();
+    meterRef.current?.reset();
     const startedAt = performance.now();
     updateMessage(id, (message) =>
-      message.speech ? { ...message, speech: { phase: "speaking", rate: message.speech.rate, startedAt } } : message,
+      message.speech ? { ...message, speech: { ...message.speech, phase: "speaking", startedAt } } : message,
     );
   }, [clearSpeechTimeout, updateMessage]);
 
@@ -151,6 +159,15 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     const id = speakingRef.current;
     if (!id) return;
     speakingRef.current = null;
+    // Learn the voice's real pace for the next replies.
+    const message = messagesRef.current.find((candidate) => candidate.id === id);
+    const meter = meterRef.current;
+    if (message?.speech && meter) {
+      const chars = speechChars(message.content);
+      const voicedMs = meter.voicedMs();
+      paceRef.current = measuredMsPerChar(paceRef.current, voicedMs * message.speech.rate, chars);
+      console.info("[speech pace]", { chars, voicedMs: Math.round(voicedMs), msPerChar: Math.round(paceRef.current) });
+    }
     revealMessage(id);
   }, [revealMessage]);
 
@@ -166,6 +183,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const disconnect = useCallback(async () => {
     sttRef.current?.stop();
     sttRef.current = null;
+    meterRef.current?.close();
+    meterRef.current = null;
 
     const manager = managerRef.current;
     managerRef.current = null;
@@ -193,6 +212,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     return () => {
       endedRef.current = true;
       if (speechTimeoutRef.current) clearTimeout(speechTimeoutRef.current);
+      meterRef.current?.close();
+      meterRef.current = null;
       sttRef.current?.stop();
       sttRef.current = null;
       void managerRef.current?.disconnect();
@@ -241,6 +262,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         onSrcObjectReady(stream) {
           streamRef.current = stream;
           attachLive(stream);
+          meterRef.current?.close();
+          meterRef.current = createVoiceMeter(stream);
           // The page-load effect normally starts the idle loop; cover the case where
           // the student started talking before it finished.
           const idleVideo = videoRef.current;
@@ -466,13 +489,14 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       turnStartRef.current = avatar ? started : null;
       const replyId = nextId();
       if (avatar) {
+        const rate = voiceRate(result.voice);
         // Voice mode: the reply stays hidden until the avatar starts saying it.
         pendingSpeechRef.current = replyId;
         pushMessage({
           id: replyId,
           role: "assistant",
           content: result.response,
-          speech: { phase: "waiting", rate: voiceRate(result.voice) },
+          speech: { phase: "waiting", rate, msPerChar: paceRef.current / rate },
         });
       } else {
         pushMessage({ id: replyId, role: "assistant", content: result.response });
@@ -801,7 +825,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                           <SpokenText
                             text={message.content}
                             startedAt={message.speech.startedAt}
-                            rate={message.speech.rate}
+                            msPerChar={message.speech.msPerChar}
+                            meter={meterRef.current}
                           />
                         ) : (
                           <p>{message.content}</p>
