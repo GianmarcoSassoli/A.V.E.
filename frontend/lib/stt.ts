@@ -11,12 +11,12 @@ export interface SttResult {
 export interface SttEngine {
   /** True if this engine can run in the current browser. */
   isSupported(): boolean;
-  /** Start listening. Resolves with the final transcript when the user stops. */
+  /** Start listening. Completion is delivered through the constructor callback. */
   start(handlers: {
     onPartial?: (text: string) => void;
     onError?: (message: string) => void;
   }): void;
-  /** Stop listening and emit the final result. */
+  /** Stop listening and emit the best transcript received so far. */
   stop(): void;
 }
 
@@ -28,15 +28,18 @@ type SpeechRecognitionLike = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
+  maxAlternatives: number;
   start: () => void;
   stop: () => void;
+  abort: () => void;
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
 };
 
 type SpeechRecognitionEventLike = {
-  results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }>;
+  resultIndex: number;
+  results: ArrayLike<ArrayLike<{ transcript: string; confidence?: number }> & { isFinal: boolean }>;
 };
 
 function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
@@ -48,17 +51,27 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
+/** Join recognition segments without running adjacent words together. */
+function joinSegments(segments: string[]): string {
+  return segments
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+    .join(" ")
+    .replace(/\s+([,?.!;:])/g, "$1")
+    .trim();
+}
+
 class WebSpeechEngine implements SttEngine {
   private recognition: SpeechRecognitionLike | null = null;
+  private latestText = "";
   private finalText = "";
-  private onDone?: (result: SttResult) => void;
+  private completed = false;
+  private fatalError = false;
 
   constructor(
-    private lang: string,
-    onDone: (result: SttResult) => void,
-  ) {
-    this.onDone = onDone;
-  }
+    private readonly lang: string,
+    private readonly onDone: (result: SttResult) => void,
+  ) {}
 
   isSupported(): boolean {
     return getSpeechRecognitionCtor() !== null;
@@ -74,50 +87,91 @@ class WebSpeechEngine implements SttEngine {
       return;
     }
 
+    // A new engine is created for every question, but guarding this makes a
+    // double click harmless and avoids the browser's InvalidStateError.
+    if (this.recognition) return;
+
+    this.latestText = "";
     this.finalText = "";
+    this.completed = false;
+    this.fatalError = false;
+
     const recognition = new Ctor();
     recognition.lang = this.lang;
     recognition.continuous = true;
     recognition.interimResults = true;
+    recognition.maxAlternatives = 1;
 
-    // In continuous mode event.results holds every result since start(), so the
-    // transcript is rebuilt from scratch on each event instead of appended to.
     recognition.onresult = (event) => {
-      let final = "";
-      let interim = "";
-      for (let i = 0; i < event.results.length; i++) {
-        const result = event.results[i];
+      const finalSegments: string[] = [];
+      const interimSegments: string[] = [];
+
+      // Chrome keeps all results from this recognition session in the list.
+      // Rebuilding avoids duplicated phrases when an interim result is replaced.
+      for (let index = 0; index < event.results.length; index++) {
+        const result = event.results[index];
         const transcript = result[0]?.transcript ?? "";
-        if (result.isFinal) {
-          final += transcript;
-        } else {
-          interim += transcript;
-        }
+        if (result.isFinal) finalSegments.push(transcript);
+        else interimSegments.push(transcript);
       }
-      this.finalText = final;
-      handlers.onPartial?.((final + interim).trim());
+
+      this.finalText = joinSegments(finalSegments);
+      this.latestText = joinSegments([...finalSegments, ...interimSegments]);
+      handlers.onPartial?.(this.latestText);
     };
 
     recognition.onerror = (event) => {
-      // "no-speech" and "aborted" just mean nothing was said; onend handles it.
-      if (event.error === "no-speech" || event.error === "aborted") return;
-      const message =
-        event.error === "not-allowed" || event.error === "service-not-allowed"
-          ? "Microphone access was blocked. Allow the microphone for this site, or type your question."
-          : `Speech recognition error: ${event.error}`;
-      handlers.onError?.(message);
+      if (event.error === "aborted") return;
+
+      if (event.error === "no-speech") {
+        handlers.onError?.("No speech was detected. Check your microphone and try again.");
+        return;
+      }
+
+      this.fatalError = true;
+      const messages: Record<string, string> = {
+        "not-allowed": "Microphone access was blocked. Allow the microphone for this site, then try again.",
+        "service-not-allowed": "Browser speech recognition is blocked. Check the site's microphone permissions.",
+        "audio-capture": "No working microphone was found. Check your input device and browser permissions.",
+        network: "The browser's speech-recognition service could not be reached. Check your connection and try again.",
+        language: `Speech recognition does not support ${this.lang} on this device.`,
+      };
+      handlers.onError?.(messages[event.error] ?? `Speech recognition error: ${event.error}`);
     };
 
     recognition.onend = () => {
-      this.onDone?.({ text: this.finalText.trim() });
+      this.recognition = null;
+      if (this.completed) return;
+      this.completed = true;
+
+      // stop() often arrives before Chrome promotes the current interim result
+      // to final. Use the visible interim transcript as a fallback so words the
+      // student saw on screen are not discarded.
+      const text = this.latestText || this.finalText;
+      this.onDone({ text: this.fatalError ? "" : text });
     };
 
     this.recognition = recognition;
-    recognition.start();
+    try {
+      recognition.start();
+    } catch (error) {
+      this.recognition = null;
+      this.completed = true;
+      handlers.onError?.(
+        error instanceof Error ? `Could not start speech recognition: ${error.message}` : "Could not start speech recognition.",
+      );
+    }
   }
 
   stop(): void {
-    this.recognition?.stop();
+    const recognition = this.recognition;
+    if (!recognition) return;
+    try {
+      recognition.stop();
+    } catch {
+      // The browser may have ended recognition itself between the click and this
+      // call. Its onend callback remains responsible for completion.
+    }
   }
 }
 

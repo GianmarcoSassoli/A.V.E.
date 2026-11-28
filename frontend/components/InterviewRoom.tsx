@@ -85,7 +85,11 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   }, []);
 
   useEffect(() => {
+    endedRef.current = false;
     return () => {
+      endedRef.current = true;
+      sttRef.current?.stop();
+      sttRef.current = null;
       void managerRef.current?.disconnect();
       feedbackAbortRef.current?.abort();
     };
@@ -296,19 +300,20 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     }
 
     sttRef.current = stt;
+    setActivity("listening");
     stt.start({
       onPartial: setTranscript,
       onError(message) {
+        sttRef.current = null;
         setError(message);
         setActivity("idle");
       },
     });
-    setActivity("listening");
   }, [sendToPatient]);
 
   const stopListening = useCallback(() => {
+    // Keep the engine reference until onend delivers Chrome's final result.
     sttRef.current?.stop();
-    sttRef.current = null;
   }, []);
 
   const submitText = useCallback(
