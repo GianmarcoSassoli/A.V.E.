@@ -1765,6 +1765,19 @@ code {
   gap: 6px;
 }
 
+.case-kind {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--surface-soft);
+  color: var(--navy-soft);
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
 
 
 
@@ -2509,6 +2522,86 @@ button.level-chip:disabled:hover {
 .fact-evidence { color: var(--muted); font-style: italic; }
 .fact-suggestion { color: var(--navy); }
 
+/* Structured history */
+.history-card {
+  margin-top: 20px;
+}
+
+.history-card-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.history-card-head h2 {
+  margin-bottom: 0;
+}
+
+.history-card-head p {
+  max-width: 360px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.history-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 14px 22px;
+}
+
+.history-section h3 {
+  margin: 0 0 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--navy);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.history-section ul {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history-item {
+  display: grid;
+  gap: 1px;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.history-topic {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.history-item q {
+  color: var(--navy-soft);
+  font-style: italic;
+}
+
+.history-missing {
+  color: var(--red);
+  font-size: 0.78rem;
+}
+
+.history-vague {
+  color: #a86f00;
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
 /* Criteria, strengths, tips */
 .criteria-list li {
   padding-bottom: 10px;
@@ -2646,6 +2739,11 @@ button.level-chip:disabled:hover {
 @media (max-width: 900px) {
   .feedback-grid {
     grid-template-columns: 1fr;
+  }
+
+  .history-card-head {
+    display: grid;
+    align-items: start;
   }
 
   /* Stacked columns: no right column to match, so the whole list shows. */

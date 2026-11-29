@@ -31,13 +31,18 @@ def one_line_summary(report: dict[str, Any]) -> str:
     """A short, deterministic line from the report's numbers (no extra model call)."""
     covered = len(report.get("facts_covered", []))
     total = covered + len(report.get("facts_missed", []))
-    line = f"Uncovered {covered} of {total} case facts"
+    if report.get("kind") == "bad_news":
+        line = f"Found out {covered} of {total} things about the patient's view"
+    else:
+        line = f"Uncovered {covered} of {total} case facts"
+    # A breaking-bad-news report names its areas differently (feedback.RUBRICS).
+    labels = {**AREA_LABELS, **{k: v.lower() for k, v in (report.get("area_labels") or {}).items() if k in AREA_LABELS}}
     areas = {key: value for key, value in (report.get("area_scores") or {}).items() if key in AREA_LABELS}
     if len(areas) >= 2:
         best = max(areas, key=areas.get)
         worst = min(areas, key=areas.get)
         if areas[best] != areas[worst]:
-            line += f"; strongest in {AREA_LABELS[best]}, weakest in {AREA_LABELS[worst]}"
+            line += f"; strongest in {labels[best]}, weakest in {labels[worst]}"
     return line + "."
 
 

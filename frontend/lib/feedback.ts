@@ -26,14 +26,32 @@ export type CriterionResult = {
 };
 
 type Areas = { history: number; communication: number; structure: number };
+export type AreaId = keyof Areas;
+
+/** One fact in the structured history. `note`: what the patient told, as the coach wrote it
+ * down ("coach") or in the patient's own words ("patient"); null when it never came up. */
+export type HistoryItem = {
+  id: string;
+  topic: string;
+  level: "full" | "vague" | "none";
+  note: string | null;
+  note_source: "coach" | "patient" | null;
+};
+export type HistorySection = { id: string; label: string; items: HistoryItem[] };
 
 export type FeedbackReport = {
   scenario_id: string;
+  /** Missing in reports saved before breaking-bad-news cases: "history". */
+  kind?: "history" | "bad_news";
   total_score: number;
   area_scores: Areas;
   area_weights: Areas;
+  area_labels?: Record<AreaId, string>;
+  criteria_titles?: { communication: string; structure: string };
   facts_covered: CoveredFact[];
   facts_missed: MissedFact[];
+  /** The history the student collected, by section. Missing in older saved reports. */
+  history?: HistorySection[];
   communication: CriterionResult[];
   structure: CriterionResult[];
   strengths: string[];

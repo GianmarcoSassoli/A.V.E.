@@ -11,7 +11,7 @@ This is the only importer of CONVERSATION_MINT (see llm/safe_input.py).
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 import re
 from typing import Any, Literal
@@ -31,6 +31,15 @@ MAX_HISTORY_MESSAGES = 12
 MAX_MESSAGE_CHARS = 2_000
 REPLY_TEMPERATURE = 0.45
 MAX_REPLY_TOKENS = 360
+# A reply this long that repeats one of the patient's recent replies word for word
+# sounds like a machine: ask again, telling the model so.
+REPEAT_MIN_WORDS = 6
+REPEAT_NOTE = (
+    "\n\nNOTE FOR THIS TURN: your first answer repeated one of your earlier replies word for word. "
+    "Answer again: same facts and the same disclosure rules, but in fresh words, or shorter."
+)
+# About 1 in 20 replies comes back empty (8 output tokens, nothing in content): ask again.
+REPLY_ATTEMPTS = 3
 
 
 class ConversationError(ValueError):
@@ -54,6 +63,7 @@ class PatientReply:
     emotion: str = "neutral"
     intensity: float = 0.0
     voice: dict[str, Any] | None = None  # D-ID provider for speak(), None = agent's own voice
+    raw_text: str = ""  # the model's wording before the terminology guard (test set only)
 
 
 class StrictOutput(BaseModel):
@@ -62,12 +72,17 @@ class StrictOutput(BaseModel):
 
 class DisclosureUpdate(StrictOutput):
     fact_id: str
+    # How the student asked about this fact; the difficulty policy maps it to a level.
+    asked: Literal["broad", "direct", "follow_up", "volunteered"]
     level: Literal["hint", "partial", "full"]
 
 
 class PatientTurnOutput(StrictOutput):
-    reply: str
+    # Field order is generation order: the model decides what to disclose, and at
+    # which level, before it writes the reply. With the reply first it often gave a
+    # direct question only the hint (found by the patient test set).
     disclosures: list[DisclosureUpdate]
+    reply: str
     emotion: Literal[
         "neutral", "worried", "scared", "sad", "irritated",
         "embarrassed", "relieved", "cheerful", "tired",
@@ -77,6 +92,11 @@ class PatientTurnOutput(StrictOutput):
 
 def _mint(text: str) -> AnonymizedText:
     return AnonymizedText.mint(CONVERSATION_MINT, text)
+
+
+def _same_words(text: str) -> str:
+    """Lower-case words only, to spot a reply repeated word for word."""
+    return " ".join(re.findall(r"[a-z0-9']+", text.lower().replace("’", "'")))
 
 
 def _sheet(sections: dict[str, Any]) -> str:
@@ -192,35 +212,65 @@ def _uploaded_material(case_file: Any) -> tuple[dict[str, Any], set[str], list[s
 
 
 def _built_in_material(context: dict[str, Any], difficulty: str) -> tuple[dict[str, Any], set[str], list[str], str]:
+    """The case sheet of a built-in case. The case's difficulty design is applied:
+    `hard_guarded` facts are high-sensitivity (the rest low), and at hard their first
+    direct answer is the persona's deflection; at easy a broad question gets the full
+    answer (the case's partial level is the full one) and the `easy_volunteer` facts are
+    told with the reason for coming; at hard the persona's emotional trigger is added."""
     case, persona = context["case"], context["persona"]
     answers = persona.get("answers", {})
+    design = case.get("difficulty", {})
+    guarded = set(design.get("hard_guarded", []))
+    hard = persona.get("hard", {})
+    deflections = hard.get("deflections", {}) if difficulty == "hard" else {}
     facts = []
     for fact in case["facts"]:
         answer = answers.get(fact["id"], {})
         hint = answer.get("vague") or "I'm not sure how to describe it."
         full = answer.get("full") or hint
+        partial = deflections.get(fact["id"], hint) if difficulty == "hard" else full if difficulty == "easy" else hint
         facts.append({
             "id": fact["id"],
             "topic": fact["topic"],
             "clinical_truth_do_not_quote": fact["truth"],
             "hint_answer": hint,
-            "partial_answer": hint,
+            "partial_answer": partial,
             "full_answer": full,
-            "sensitivity": "medium",
+            "sensitivity": ("high" if fact["id"] in guarded else "low") if guarded else "medium",
             "full_when": fact.get("unlock_examples", []),
         })
     jargon = list(case.get("jargon", []))
+    patient = {
+        "name": persona["name"],
+        "age": case["demographics"]["age"],
+        "sex": case["demographics"]["sex"],
+        "personality": persona.get("personality"),
+        "speaking_style": persona.get("voice_direction"),
+        "life_story": persona.get("life_story"),
+        "baseline_emotion": persona.get("emotion"),
+        "what_you_came_in_with": persona["opening_line"],
+    }
+    temperament = context["scenario"].get("temperament")
+    if temperament:
+        patient["temperament"] = sheet_section(temperament)
+    if difficulty == "hard" and hard.get("emotional_trigger"):
+        patient["when_upset"] = {
+            "trigger": hard["emotional_trigger"],
+            "reaction": hard.get("emotional_reaction"),
+            "calms_down_when": hard.get("calms_down_when"),
+        }
+    sheet: dict[str, Any] = {"patient": patient}
+    if difficulty == "easy" and design.get("easy_volunteer"):
+        sheet["tell_early"] = {
+            "fact_ids": design["easy_volunteer"],
+            "rule": "At this level, when you first explain why you came, also tell these facts at full level, in your own words.",
+        }
+    # A breaking-bad-news case: the patient waits for results it does not know.
+    # The news itself is only in the student's task, never in this sheet.
+    if case.get("bad_news"):
+        sheet["breaking_bad_news"] = case["bad_news"]
     return ({
-        "patient": {
-            "name": persona["name"],
-            "age": case["demographics"]["age"],
-            "sex": case["demographics"]["sex"],
-            "personality": persona.get("personality"),
-            "speaking_style": persona.get("voice_direction"),
-            "life_story": persona.get("life_story"),
-            "baseline_emotion": persona.get("emotion"),
-            "what_you_came_in_with": persona["opening_line"],
-        },
+        **sheet,
         "dialogue_facts": facts,
         "explicit_denials": [item["topic"] for item in case.get("denials", [])],
         "unknown_information_rule": "If it is not a fact or explicit denial, do not invent a firm yes or no. Say you have not noticed, do not know, or are unsure.",
@@ -229,10 +279,20 @@ def _built_in_material(context: dict[str, Any], difficulty: str) -> tuple[dict[s
 
 
 class PatientConversation:
-    def __init__(self, cases: CaseRepository, states: InterviewStateStore | None = None):
+    def __init__(
+        self,
+        cases: CaseRepository,
+        states: InterviewStateStore | None = None,
+        *,
+        cache_replies: bool = False,
+    ):
+        """`cache_replies` stores and reuses every reply (same case, history and
+        question give the stored answer at no cost). Only for the patient test set:
+        a live interview must never replay a stored answer."""
         self._cases = cases
         self._states = states or InterviewStateStore()
         self._system = SystemPrompt.load("patient_conversation")
+        self._cache_replies = cache_replies
 
     def _material(self, scenario_id: str) -> tuple[dict[str, Any], set[str], list[str], str] | None:
         scenario = self._cases.get_scenario(scenario_id)
@@ -275,8 +335,8 @@ class PatientConversation:
             "difficulty": {"level": difficulty, **DIFFICULTY_POLICIES[difficulty]},
             "session_state": state.public_context(),
             "response_contract": {
-                "reply": "Natural spoken patient response, usually 2-4 short sentences for a health question, with no medical terminology.",
-                "disclosures": "Only facts actually communicated in this reply, with their new hint/partial/full level.",
+                "disclosures": "Decided first: each fact this reply will communicate, how the student asked about it (broad, direct, follow_up, or volunteered) and the hint/partial/full level the difficulty policy gives for that.",
+                "reply": "Natural spoken patient response that communicates exactly those facts at exactly those levels, usually 2-4 short sentences for a health question, with no medical terminology.",
                 "emotion": "The voice emotion for this reply.",
                 "intensity": "A number from 0 to 1 describing how strongly the emotion is expressed.",
             },
@@ -288,7 +348,7 @@ class PatientConversation:
         turns.append(Turn("user", message))
         messages = [ChatMessage(role=turn.role, content=_mint(turn.content)) for turn in turns]  # type: ignore[arg-type]
 
-        result = chat(ChatRequest(
+        request = ChatRequest(
             purpose="interview.reply.v2",
             model=load_openai_settings().model_fast,
             system=self._system,
@@ -297,12 +357,28 @@ class PatientConversation:
             temperature=REPLY_TEMPERATURE,
             json_schema={"name": "patient_turn", "schema": strict_json_schema(PatientTurnOutput)},
             max_output_tokens=MAX_REPLY_TOKENS,
-        ))
-        try:
-            output = PatientTurnOutput.model_validate_json(result.text)
-        except ValidationError as error:
-            message = error.errors()[0]["msg"] if error.errors() else "invalid JSON"
-            raise OpenAICallError(f"The patient returned an invalid structured response: {message}") from error
+            cache=self._cache_replies,
+        )
+        # Now and then the model returns an empty or malformed answer: ask again rather
+        # than show the student an error (the client never caches such answers). A reply
+        # that repeats a recent one word for word is asked again once, with a note.
+        earlier = {_same_words(turn.content) for turn in turns if turn.role == "assistant"}
+        for attempt in range(REPLY_ATTEMPTS):
+            try:
+                result = chat(request)
+                output = PatientTurnOutput.model_validate_json(result.text)
+            except (OpenAICallError, ValidationError) as error:
+                if attempt + 1 < REPLY_ATTEMPTS:
+                    continue
+                if isinstance(error, ValidationError):
+                    message = error.errors()[0]["msg"] if error.errors() else "invalid JSON"
+                    raise OpenAICallError(f"The patient returned an invalid structured response: {message}") from error
+                raise
+            words = _same_words(output.reply)
+            if words in earlier and len(words.split()) >= REPEAT_MIN_WORDS and request.context and attempt + 1 < REPLY_ATTEMPTS:
+                request = replace(request, context=_mint(context + REPEAT_NOTE))
+                continue
+            break
 
         self._states.apply(
             state.id,
@@ -329,6 +405,7 @@ class PatientConversation:
             emotion=emotion,
             intensity=intensity,
             voice=voice_delivery(tts_voice(avatar), emotion, intensity),
+            raw_text=output.reply,
         )
 
 

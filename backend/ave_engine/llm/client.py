@@ -1,7 +1,8 @@
 """The only module in the project that talks to OpenAI.
 
 Every call: accepts only AnonymizedText content and file-based system prompts,
-checks the budget, uses the disk cache when temperature is 0, retries network
+checks the budget, uses the disk cache when temperature is 0 (or the request
+asks for it), retries network
 and rate-limit errors (max 3 attempts), logs tokens, cost and latency to
 backend/logs/openai_usage.jsonl, and returns fake answers when OPENAI_MOCK=1.
 """
@@ -55,6 +56,9 @@ class ChatRequest:
     system: SystemPrompt
     messages: list[ChatMessage]
     temperature: float | None = None  # 0 makes the call deterministic and cacheable
+    # Store and reuse the answer even when temperature > 0. Only for repeatable
+    # checks (the patient test set), never for live interviews.
+    cache: bool = False
     json_schema: dict[str, Any] | None = None  # {"name": ..., "schema": ...} for structured output
     max_output_tokens: int | None = None
     # Extra system message after `system`, e.g. the case sheet of a live interview.
@@ -164,6 +168,13 @@ def _friendly(error: Exception, attempts: int) -> Exception:
     return error
 
 
+def _is_json_object(text: str) -> bool:
+    try:
+        return isinstance(json.loads(text), dict)
+    except (TypeError, ValueError):
+        return False
+
+
 def _assert_budget(settings: OpenAISettings) -> None:
     spent = total_spend_usd(settings.usage_log)
     if spent >= settings.max_spend_usd:
@@ -250,7 +261,7 @@ def chat(request: ChatRequest) -> ChatResult:
         _log(settings, request, stream=False, outcome="ok", source="mock", latency_ms=elapsed())
         return _zero_result(_mock_text(request), request.model, "mock", elapsed())
 
-    key = cache_key(params) if request.temperature == 0 else None
+    key = cache_key(params) if request.temperature == 0 or request.cache else None
     cached = read_cache(settings.cache_dir, key) if key else None
     if cached:
         _log(settings, request, stream=False, outcome="ok", source="cache", latency_ms=elapsed())
@@ -271,11 +282,22 @@ def chat(request: ChatRequest) -> ChatResult:
     input_tokens, cached_tokens, output_tokens = _usage(completion.usage)
     cost, known = estimate_cost_usd(completion.model, input_tokens, cached_tokens, output_tokens)
     choice = completion.choices[0] if completion.choices else None
+    text = (choice.message.content or "") if choice else ""
+    refusal = getattr(choice.message, "refusal", None) if choice else None
+    if refusal and not text.strip() and request.json_schema and _is_json_object(refusal):
+        # Seen with structured output: a normal answer arrives in `refusal` instead of
+        # `content`. A real refusal is prose, never the requested JSON object.
+        text, refusal = refusal, None
     problem = None
     if choice is None or choice.finish_reason == "length":
         problem = "The model hit the output token limit before finishing."
-    elif getattr(choice.message, "refusal", None):
-        problem = f"The model refused: {choice.message.refusal}"
+    elif refusal:
+        problem = f"The model refused: {refusal}"
+    elif request.json_schema and not _is_json_object(text):
+        problem = (
+            f"The model returned an {'invalid structured' if text.strip() else 'empty'} answer "
+            f"({output_tokens} output tokens, finish_reason {choice.finish_reason}, content {text[:40]!r})."
+        )
     _log(settings, request, stream=False, model=completion.model, outcome="error" if problem else "ok", source="api",
          input_tokens=input_tokens, cached_input_tokens=cached_tokens, output_tokens=output_tokens,
          cost_usd=cost, price_known=known, latency_ms=latency, attempts=attempts[0],
@@ -283,7 +305,6 @@ def chat(request: ChatRequest) -> ChatResult:
     if problem:
         raise OpenAICallError(problem)
 
-    text = choice.message.content or ""
     if key:
         write_cache(settings.cache_dir, key, text, completion.model)
     return stamp_result(
@@ -318,7 +339,7 @@ class ChatStream:
             self.result = _zero_result(text, request.model, "mock", elapsed())
             return
 
-        key = cache_key(params) if request.temperature == 0 else None
+        key = cache_key(params) if request.temperature == 0 or request.cache else None
         cached = read_cache(settings.cache_dir, key) if key else None
         if cached:
             yield cached["text"]

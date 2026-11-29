@@ -28,8 +28,9 @@ class InterviewState:
     updated_at: float = field(default_factory=time.monotonic)
 
     def public_context(self) -> dict:
+        # No session id: the model does not need it, and a random id in the prompt
+        # would make every replayed test conversation a cache miss.
         return {
-            "session_id": self.id,
             "difficulty": self.difficulty,
             "facts_already_revealed": self.disclosures,
             "current_emotion": self.emotion or None,

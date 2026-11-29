@@ -56,3 +56,10 @@ durations, diagnoses).
    patient to uncover that fact in full: addressed to the patient as "you", in plain everyday words,
    ending with "?". It must not contain the answer: no drug names, amounts, durations or diagnoses.
    Empty array if no fact needs one.
+
+7. history_notes: one entry for each fact that at least one PATIENT turn mentions (full or vague),
+   and none for any other fact. note = what the patient told about it, written briefly as the
+   student would note it in the patient's history (under 15 words, everyday words, no diagnosis).
+   Use only the patient's words in the transcript: never add a detail from the checklist that the
+   patient did not say, never compute or convert numbers, and say what is still unknown when the
+   patient was vague ("takes a blood pressure tablet, name not given").

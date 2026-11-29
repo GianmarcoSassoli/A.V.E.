@@ -35,6 +35,7 @@ type SpeechRecognitionLike = {
   onresult: ((event: SpeechRecognitionEventLike) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onaudiostart?: (() => void) | null;
 };
 
 type SpeechRecognitionEventLike = {
@@ -49,6 +50,19 @@ function getSpeechRecognitionCtor(): (new () => SpeechRecognitionLike) | null {
     webkitSpeechRecognition?: new () => SpeechRecognitionLike;
   };
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
+}
+
+/** Browsers that expose the Web Speech API but have no recognition service behind it:
+ * every session fails with the error "network". Brave is the common one (navigator.brave). */
+export function speechServiceMissing(): string | null {
+  if (typeof navigator === "undefined") return null;
+  if ((navigator as Navigator & { brave?: unknown }).brave) {
+    return (
+      "Brave has no speech-recognition service, so voice input cannot work in it. For voice, open the app " +
+      "in Google Chrome or Microsoft Edge (Safari may work too), or keep going by typing."
+    );
+  }
+  return null;
 }
 
 /** Join recognition segments without running adjacent words together. */
@@ -200,6 +214,12 @@ export type HandsFreeHandlers = {
   onBargeIn(): void;
   /** `fatal`: listening stopped (e.g. microphone blocked). */
   onError(message: string, fatal: boolean): void;
+  /** Recognition is capturing audio for the first time since start(): a second use of the
+   * microphone (the voice gate) can open now without racing it. */
+  onAudioStart?(): void;
+  /** Recognition kept stopping while the voice gate was attached, so the gate was dropped:
+   * close its microphone stream. Listening goes on without the loudness check. */
+  onGateDropped?(): void;
 };
 
 /** Tells whether a close voice was just heard (see lib/voiceGate.ts). */
@@ -221,6 +241,32 @@ function tokens(text: string): string[] {
     .split(/\s+/)
     .map((word) => word.replace(/[^a-z0-9']/g, ""))
     .filter(Boolean);
+}
+
+/** Sessions shorter than this count as "stopped right away". */
+const QUICK_END_MS = 1_000;
+/** After this many quick ends in a row with the voice gate attached, listen without it. */
+const DROP_GATE_AFTER = 2;
+/** After this many quick ends in a row, give up and say why. */
+const GIVE_UP_AFTER = 5;
+
+/** Why recognition keeps stopping, from the browser's error codes in the streak of quick ends. */
+function keepsStoppingMessage(errors: string[]): string {
+  if (errors.includes("network")) {
+    return (
+      "This browser cannot reach its speech-recognition service (error \"network\"). Voice input works in " +
+      "Google Chrome and Microsoft Edge (Safari may too); Brave, Arc, Opera and other Chromium browsers have no " +
+      "such service, and a VPN or a network that blocks Google can cause it too. You can keep going by typing."
+    );
+  }
+  const codes = [...new Set(errors)].filter(Boolean);
+  if (codes.length) {
+    return `Speech recognition keeps stopping (browser error: ${codes.join(", ")}). Check the microphone, then start again, or type.`;
+  }
+  return (
+    "Speech recognition keeps stopping right after it starts, without an error. Another app may be using the " +
+    "microphone, or the selected input may be muted. Check the microphone, then start again, or type."
+  );
 }
 
 const FATAL_ERRORS: Record<string, string> = {
@@ -250,6 +296,10 @@ export class HandsFreeListener {
   private bargedIn = false;
   private startedAt = 0;
   private quickEnds = 0;
+  /** The browser's error codes during the current streak of quick ends. */
+  private streakErrors: string[] = [];
+  private sessionError: string | null = null;
+  private audioStarted = false;
   /** Per result of the current session: whether a close voice was heard while it came in. */
   private voiced: boolean[] = [];
   /** Optional loudness check: results that come with no close voice are someone else. */
@@ -273,6 +323,8 @@ export class HandsFreeListener {
     if (this.active) return;
     this.active = true;
     this.quickEnds = 0;
+    this.streakErrors = [];
+    this.audioStarted = false;
     this.open();
   }
 
@@ -334,13 +386,21 @@ export class HandsFreeListener {
     this.seenResults = 0;
     this.startIndex = 0;
     this.voiced = [];
+    this.sessionError = null;
 
+    recognition.onaudiostart = () => {
+      if (this.recognition !== recognition || this.audioStarted) return;
+      this.audioStarted = true;
+      this.handlers.onAudioStart?.();
+    };
     recognition.onresult = (event) => {
       if (this.recognition !== recognition) return;
       this.onResult(event);
     };
     recognition.onerror = (event) => {
+      if (this.recognition === recognition) this.sessionError = event.error;
       if (event.error === "aborted" || event.error === "no-speech") return;
+      console.warn("[speech] recognition error:", event.error);
       const fatal = FATAL_ERRORS[event.error];
       if (fatal) {
         this.stop();
@@ -356,10 +416,29 @@ export class HandsFreeListener {
       // Chrome ends a continuous session after a while or on silence: finish the turn
       // in progress (the next session numbers its results from 0) and listen again.
       this.finishTurn();
-      this.quickEnds = performance.now() - this.startedAt < 1_000 ? this.quickEnds + 1 : 0;
-      if (this.quickEnds > 5) {
+      const lastedMs = Math.round(performance.now() - this.startedAt);
+      if (lastedMs < QUICK_END_MS) {
+        this.quickEnds += 1;
+        if (this.sessionError) this.streakErrors.push(this.sessionError);
+        console.warn("[speech] recognition stopped right away", {
+          lastedMs, error: this.sessionError, inARow: this.quickEnds, voiceGate: Boolean(this.gate),
+        });
+      } else {
+        this.quickEnds = 0;
+        this.streakErrors = [];
+      }
+      // A second copy of the microphone can upset the browser's own capture on some
+      // machines: try listening without the voice gate before giving up.
+      if (this.quickEnds >= DROP_GATE_AFTER && this.gate) {
+        console.warn("[speech] recognition keeps stopping with the voice gate on: listening without it.");
+        this.gate = null;
+        this.handlers.onGateDropped?.();
+      }
+      if (this.quickEnds > GIVE_UP_AFTER) {
+        const message = keepsStoppingMessage(this.streakErrors);
+        console.warn("[speech] giving up:", message);
         this.stop();
-        this.handlers.onError("Speech recognition keeps stopping. Check the microphone, then start again.", true);
+        this.handlers.onError(message, true);
         return;
       }
       this.restartTimer = setTimeout(() => {

@@ -22,6 +22,8 @@ os.environ["AVE_SESSIONS_DIR"] = str(Path(_TMP) / "sessions")
 from ave_engine import create_app  # noqa: E402
 from ave_engine.cases import CaseRepository  # noqa: E402
 from ave_engine.feedback import (  # noqa: E402
+    BAD_NEWS_COMMUNICATION,
+    BAD_NEWS_STRUCTURE,
     COMMUNICATION,
     STRUCTURE,
     FeedbackError,
@@ -29,6 +31,7 @@ from ave_engine.feedback import (  # noqa: E402
     _uploaded_case,
     case_context,
     load_feedback_case,
+    numbers_in,
     parse_turns,
     score,
 )
@@ -78,6 +81,11 @@ class ScoringTest(unittest.TestCase):
             patient_texts = [t["text"] for t in fixture["turns"] if t["role"] == "patient"]
             for covered in report["facts_covered"]:
                 self.assertIn(covered.pop("evidence").rstrip("…"), "\n".join(patient_texts))
+            # The structured history may quote the patient too; a coach note never holds a truth.
+            for section in report["history"]:
+                for item in section["items"]:
+                    if item["note_source"] == "patient":
+                        self.assertIn(item.pop("note").rstrip("…"), "\n".join(patient_texts))
             dumped = json.dumps(report).lower()
             for fact in self.case.facts:
                 self.assertNotIn(fact.truth.lower(), dumped)
@@ -126,6 +134,105 @@ class ScoringTest(unittest.TestCase):
         prompt = (PROMPTS_DIR / "feedback_coach.md").read_text(encoding="utf-8")
         for criterion_id, _ in COMMUNICATION + STRUCTURE:
             self.assertIn(f"- {criterion_id}:", prompt)
+
+
+class StructuredHistoryTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.poor = load_fixture("cough-01-poor")
+        cls.case = load_feedback_case(CaseRepository(), cls.poor["scenario_id"])
+        cls.turns = fixture_turns(cls.poor)
+
+    def history(self, **extra):
+        items = {}
+        for section in score(self.case, self.turns, {**self.poor["assessment"], **extra})["history"]:
+            for item in section["items"]:
+                items[item["id"]] = (section["label"], item)
+        return items
+
+    def test_sections_follow_the_order_of_a_written_history(self):
+        sections = [s["label"] for s in score(self.case, self.turns, self.poor["assessment"])["history"]]
+        self.assertEqual(sections, [
+            "Presenting complaint", "History of the presenting complaint", "Past medical history",
+            "Medication", "Allergies", "Family history", "Social history",
+        ])
+        self.assertEqual(len(self.history()), len(self.case.facts))
+        self.assertEqual(self.history()["F7"][0], "Social history")  # smoking (habits)
+
+    def test_without_a_note_the_patient_words_are_shown(self):
+        _, medication = self.history()["F6"]
+        self.assertEqual((medication["note"], medication["note_source"]), ("Just my blood pressure tablet.", "patient"))
+        _, smoking = self.history()["F7"]
+        self.assertEqual((smoking["note"], smoking["level"]), (None, "none"))  # never told: topic only
+
+    def test_notes_that_say_more_than_the_patient_are_dropped(self):
+        items = self.history(history_notes=[
+            {"id": "F6", "note": "Takes a blood pressure tablet, name not given"},  # safe
+            {"id": "F5", "note": "High blood pressure for ten years"},  # a number the patient never said
+            {"id": "F1", "note": "Takes enalapril"},  # a word of a hidden fact the patient never used
+            {"id": "F3", "note": "Nocturnal cough"},  # case jargon
+            {"id": "F7", "note": "Smokes half a pack"},  # never mentioned: no note at all
+        ])
+        self.assertEqual(items["F6"][1]["note_source"], "coach")
+        for fact_id in ("F5", "F1", "F3"):
+            self.assertEqual(items[fact_id][1]["note_source"], "patient", fact_id)
+        self.assertIsNone(items["F7"][1]["note"])
+
+    def test_a_long_turn_is_quoted_only_where_it_is_about_the_fact(self):
+        _, triggers = self.history()["F3"]  # told only in the long first answer
+        self.assertEqual(triggers["note_source"], "patient")
+        self.assertIn("stairs", triggers["note"])
+        self.assertNotIn("cold", triggers["note"])
+
+    def test_words_of_a_fact_told_in_full_are_allowed(self):
+        good = load_fixture("cough-01-good")
+        llm = {**good["assessment"], "history_notes": [{"id": "F10", "note": "Mother had high blood pressure"}]}
+        sections = score(self.case, fixture_turns(good), llm)["history"]
+        family = next(i for s in sections for i in s["items"] if i["id"] == "F10")
+        self.assertEqual((family["note_source"], family["note"]), ("coach", "Mother had high blood pressure"))
+
+    def test_word_endings_do_not_drop_a_note(self):
+        items = self.history(history_notes=[{"id": "F1", "note": "Cough for about a month, comes in fits"}])
+        self.assertEqual(items["F1"][1]["note_source"], "coach")  # "fits" / "comes" were said
+
+    def test_numbers_in_words_and_digits(self):
+        self.assertEqual(numbers_in("Fifty-four, 16 and twenty one years"), {54, 16, 21})
+
+
+class BadNewsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.case = load_feedback_case(CaseRepository(), "news-01-helen-hard")
+
+    def test_bad_news_case_uses_its_rubric(self):
+        self.assertEqual(self.case.kind, "bad_news")
+        turns = [
+            Turn("student", "Hello, I'm Dr Patel."), Turn("patient", "Hello. Go on."),
+            Turn("student", "I'm afraid the biopsy shows a malignant lesion."), Turn("patient", "A what?"),
+        ]
+        llm = {"communication": {"warning_shot": {"score": 2, "note": "Prepared her."},
+                                 "clear_words": {"score": 2, "note": ""}}}
+        report = score(self.case, turns, llm)
+        self.assertEqual(report["kind"], "bad_news")
+        self.assertEqual([c["id"] for c in report["communication"]], [c for c, _ in BAD_NEWS_COMMUNICATION])
+        self.assertEqual([c["id"] for c in report["structure"]], [c for c, _ in BAD_NEWS_STRUCTURE])
+        clear = next(c for c in report["communication"] if c["id"] == "clear_words")
+        self.assertEqual((clear["score"], clear["method"]), (0, "llm+rule"))  # malignant + lesion
+        self.assertEqual(report["area_weights"]["communication"], 0.5)
+        self.assertEqual(report["area_labels"]["structure"], "SPIKES steps")
+        self.assertEqual(report["area_scores"]["communication"], 20)  # 2 of 10
+        self.assertEqual(report["total_score"], 10)
+
+    def test_history_cases_keep_the_history_rubric(self):
+        report = score(load_feedback_case(CaseRepository(), "cough-01-anxious-easy"), [Turn("student", "Hi")], {})
+        self.assertEqual(report["kind"], "history")
+        self.assertEqual(report["area_labels"]["history"], "History taking")
+
+    def test_prompt_defines_every_bad_news_criterion(self):
+        prompt = (PROMPTS_DIR / "feedback_bad_news.md").read_text(encoding="utf-8")
+        for criterion_id, _ in BAD_NEWS_COMMUNICATION + BAD_NEWS_STRUCTURE:
+            self.assertIn(f"- {criterion_id}:", prompt)
+        self.assertIn("history_notes", (PROMPTS_DIR / "feedback_coach.md").read_text(encoding="utf-8"))
 
 
 def uploaded_case_file(facts):
@@ -198,6 +305,14 @@ class EndpointTest(unittest.TestCase):
         case = load_feedback_case(CaseRepository(), self.good["scenario_id"])
         for fact in case.facts:
             self.assertNotIn(fact.truth.lower(), body)
+
+    def test_mock_bad_news_report(self):
+        turns = [{"role": "student", "text": "Hello, I'm Dr Patel."}, {"role": "patient", "text": "Hello."}]
+        response = self.post({"scenario_id": "news-01-helen-hard", "turns": turns})
+        self.assertEqual(response.status_code, 200, response.get_json())
+        report = response.get_json()["data"]
+        self.assertEqual(report["kind"], "bad_news")
+        self.assertEqual([c["id"] for c in report["structure"]], [c for c, _ in BAD_NEWS_STRUCTURE])
 
     def test_no_student_turns(self):
         response = self.post({"scenario_id": self.good["scenario_id"], "turns": [{"role": "patient", "text": "Hi."}]})

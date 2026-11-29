@@ -14,10 +14,19 @@ from .pipeline.store import CaseStore
 DEFAULT_CASES_FILE = Path(__file__).resolve().parent.parent / "cases" / "cases.json"
 
 # Source-controlled seed patients exist only for tests and explicit development
-# runs. A fresh app starts empty and shows only teacher-published uploads.
+# runs (AVE_INCLUDE_SEED_CASES=1). A fresh app starts empty and shows only
+# teacher-published uploads. A selection may name a temperament (temperaments.py):
+# it sets the voice, starting mood and intensity cap, as for an uploaded case.
 SEED_SCENARIO_SELECTION = (
     {"persona_id": "cough-01-anxious", "difficulty": "easy"},
+    # The demo pair: the same chest-tightness case, two personalities.
+    {"persona_id": "chest-02-anxious", "difficulty": "medium", "temperament": "anxious"},
+    {"persona_id": "chest-02-dry", "difficulty": "medium", "temperament": "dismissive"},
+    # Breaking bad news: scored on how the news is given, not on fact coverage.
+    {"persona_id": "news-01-helen", "difficulty": "hard"},
 )
+
+CASE_KINDS = ("history", "bad_news")
 
 
 class CaseRepository:
@@ -27,13 +36,16 @@ class CaseRepository:
         uploads: CaseStore | None = None,
         avatars: AvatarStore | None = None,
         include_seed_cases: bool | None = None,
+        seed_selection: tuple[dict[str, Any], ...] | list[dict[str, Any]] = SEED_SCENARIO_SELECTION,
     ):
+        """`seed_selection` replaces the built-in personas and difficulties offered,
+        e.g. the patient test set plays one persona at several difficulties."""
         with cases_file.open(encoding="utf-8") as source:
             self._case_file: dict[str, Any] = json.load(source)
 
         if include_seed_cases is None:
             include_seed_cases = os.environ.get("AVE_INCLUDE_SEED_CASES") == "1"
-        self._scenarios = self._build_scenarios() if include_seed_cases else []
+        self._scenarios = self._build_scenarios(seed_selection) if include_seed_cases else []
         self.uploads = uploads or CaseStore()
         self.avatars = avatars or AvatarStore()
 
@@ -87,6 +99,7 @@ class CaseRepository:
                     "openingLine": content.persona.opening_line,
                     "uploaded": True,
                     "temperament": case_file.temperament,
+                    "kind": "history",
                 }
             )
         return scenarios
@@ -126,12 +139,15 @@ class CaseRepository:
             "persona": deepcopy(persona),
         }
 
-    def _build_scenarios(self) -> list[dict[str, Any]]:
+    def _build_scenarios(self, selection_list) -> list[dict[str, Any]]:
         scenarios: list[dict[str, Any]] = []
 
-        for selection in SEED_SCENARIO_SELECTION:
+        for selection in selection_list:
             persona_id = selection["persona_id"]
             difficulty = selection["difficulty"]
+            temperament = selection.get("temperament")
+            if temperament is not None and preset(temperament) is None:
+                raise ValueError(f"Unknown temperament {temperament!r} for {persona_id}")
 
             for case in self._case_file["cases"]:
                 persona = next(
@@ -159,6 +175,8 @@ class CaseRepository:
                         "task": case["student_task"],
                         "openingLine": persona["opening_line"],
                         "uploaded": False,
+                        "temperament": temperament,
+                        "kind": case_kind(case),
                     }
                 )
                 break
@@ -166,3 +184,11 @@ class CaseRepository:
                 raise ValueError(f"Persona {persona_id} was not found in the case file")
 
         return scenarios
+
+
+def case_kind(case: dict[str, Any]) -> str:
+    """Return "history" (history taking) or "bad_news" (the student breaks bad news)."""
+    kind = case.get("kind", "history")
+    if kind not in CASE_KINDS:
+        raise ValueError(f"Case {case.get('case_id')} has unknown kind {kind!r}")
+    return kind

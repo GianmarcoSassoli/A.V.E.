@@ -17,6 +17,9 @@ export type Scenario = {
   /** What the patient says first; the interview starts with it. */
   openingLine: string;
   uploaded: boolean;
+  /** "history": history taking; "bad_news": the student gives the patient difficult results. */
+  kind?: "history" | "bad_news";
+  temperament?: string | null;
   /** This case's own D-ID agent (face + voice), or null: the interview then runs text-only. */
   avatar: {
     agentId: string;

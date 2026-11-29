@@ -4,11 +4,13 @@ import { useState } from "react";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import type { Scenario } from "@/lib/scenarios";
 import type {
+  AreaId,
   CoveredFact,
   CriterionResult,
   FeedbackReport,
   FeedbackState,
   FeedbackTurn,
+  HistorySection,
   MissedFact,
 } from "@/lib/feedback";
 
@@ -18,6 +20,13 @@ type Fact = CoveredFact | MissedFact;
 // Badge and filter names. Every fact level maps to one colour group: green, yellow, red.
 const LEVEL_LABEL: Record<FactLevel, string> = { full: "Covered", vague: "Only vague", none: "Missed" };
 const LEVELS: FactLevel[] = ["full", "vague", "none"];
+
+const DEFAULT_AREA_LABELS: Record<AreaId, string> = {
+  history: "History taking",
+  communication: "Communication",
+  structure: "Structure",
+};
+const AREAS: AreaId[] = ["history", "communication", "structure"];
 
 type Props = {
   scenario: Scenario;
@@ -33,7 +42,7 @@ export default function FeedbackReportView({ scenario, turns, state, onRetry, on
     <>
       <section className="intro">
         <div>
-          <p className="eyebrow">Interview feedback</p>
+          <p className="eyebrow">{scenario.kind === "bad_news" ? "Breaking bad news feedback" : "Interview feedback"}</p>
           <h1>{scenario.patientName}</h1>
           <div className="intro-meta">
             <span className={`difficulty difficulty-${scenario.difficulty}`}>
@@ -114,11 +123,9 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
   const facts: Fact[] = [...report.facts_covered, ...report.facts_missed].sort((a, b) =>
     a.id.localeCompare(b.id, undefined, { numeric: true }),
   );
-  const areas = [
-    { id: "history", label: "History taking" },
-    { id: "communication", label: "Communication" },
-    { id: "structure", label: "Structure" },
-  ] as const;
+  const labels = report.area_labels ?? DEFAULT_AREA_LABELS;
+  const badNews = report.kind === "bad_news";
+  const areas = AREAS.map((id) => ({ id, label: labels[id] }));
 
   return (
     <>
@@ -146,9 +153,9 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
             );
           })}
           <p className="score-caption">
-            {report.facts_covered.length} of {facts.length} case facts uncovered in full.
-            Facts that came out only vaguely, or that the patient mentioned without being asked,
-            count half.
+            {badNews
+              ? `Scored mostly on how you gave the news. ${labels.history}: ${report.facts_covered.length} of ${facts.length} things about the patient found out in full.`
+              : `${report.facts_covered.length} of ${facts.length} case facts uncovered in full. Facts that came out only vaguely, or that the patient mentioned without being asked, count half.`}
           </p>
         </div>
         <button className="button button-primary score-again" onClick={onRestart}>
@@ -156,12 +163,22 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
         </button>
       </section>
 
+      {report.history && report.history.length > 0 && <HistoryCard sections={report.history} badNews={badNews} />}
+
       <div className="feedback-grid">
-          <ChecklistCard facts={facts} />
+        <ChecklistCard facts={facts} kicker={labels.history} />
 
         <div className="feedback-stack">
-          <CriteriaCard kicker="Communication" title="How you talked" items={report.communication} />
-          <CriteriaCard kicker="Structure" title="How you ran the interview" items={report.structure} />
+          <CriteriaCard
+            kicker={labels.communication}
+            title={report.criteria_titles?.communication ?? "How you talked"}
+            items={report.communication}
+          />
+          <CriteriaCard
+            kicker={labels.structure}
+            title={report.criteria_titles?.structure ?? "How you ran the interview"}
+            items={report.structure}
+          />
         </div>
       </div>
 
@@ -201,8 +218,57 @@ function Report({ report, onRestart }: { report: FeedbackReport; onRestart: () =
   );
 }
 
+/** The history the student collected, grouped the way a doctor writes it up. Each section
+ * lists every fact the patient told; a section where nothing came up shows one "Not asked"
+ * (the missed facts themselves are in the checklist). Notes hold only what the patient said. */
+function HistoryCard({ sections, badNews }: { sections: HistorySection[]; badNews: boolean }) {
+  const told = sections.reduce((count, section) => count + section.items.filter((item) => item.note).length, 0);
+  const total = sections.reduce((count, section) => count + section.items.length, 0);
+  return (
+    <section className="feedback-card history-card" aria-label="Collected history">
+      <div className="history-card-head">
+        <div>
+          <span className="section-kicker">{badNews ? "What you learned" : "Patient history"}</span>
+          <h2>{badNews ? "The patient’s view, as you heard it" : "The history you collected"}</h2>
+        </div>
+        <p>
+          {told} of {total} case facts came up. Only what the patient told you; quotes are the patient’s own words.
+        </p>
+      </div>
+      <div className="history-sections">
+        {sections.map((section) => {
+          const toldItems = section.items.filter((item) => item.note);
+          // Uploaded cases name every fact of a section by its category ("current illness"):
+          // a label that is the same on every line says nothing, so it is left out.
+          const sameTopic = new Set(section.items.map((item) => item.topic.toLowerCase())).size === 1;
+          return (
+            <div className="history-section" key={section.id}>
+              <h3>{section.label}</h3>
+              <ul>
+                {toldItems.length ? (
+                  toldItems.map((item) => (
+                    <li key={item.id} className={`history-item history-${item.level}`}>
+                      {!sameTopic && <span className="history-topic">{item.topic}</span>}
+                      {item.note_source === "patient" ? <q>{item.note}</q> : <span>{item.note}</span>}
+                      {item.level !== "full" && <span className="history-vague">only vague</span>}
+                    </li>
+                  ))
+                ) : (
+                  <li className="history-item history-none">
+                    <span className="history-missing">Not asked</span>
+                  </li>
+                )}
+              </ul>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 /** Checklist with a filter by level. Title and filter stay put; only the list scrolls. */
-function ChecklistCard({ facts }: { facts: Fact[] }) {
+function ChecklistCard({ facts, kicker }: { facts: Fact[]; kicker: string }) {
   const [filter, setFilter] = useState<FactLevel | "all">("all");
   const counts = { full: 0, vague: 0, none: 0 };
   for (const fact of facts) counts[fact.level] += 1;
@@ -211,7 +277,7 @@ function ChecklistCard({ facts }: { facts: Fact[] }) {
   return (
     <section className="feedback-card checklist-card" aria-label="History checklist">
       <div>
-        <span className="section-kicker">History taking</span>
+        <span className="section-kicker">{kicker}</span>
         <h2>Case checklist</h2>
         <div className="level-filter fact-filter" role="group" aria-label="Filter the checklist">
           <button

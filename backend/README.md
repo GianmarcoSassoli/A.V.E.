@@ -146,7 +146,7 @@ All under `/api/v1`.
 | `ave_engine/llm/` | The only OpenAI client: config, budget guard, cache, retries, usage log, prices, `AnonymizedText` |
 | `ave_engine/pipeline/` | Record → case pipeline: anonymizer, schema, OpenAI steps, case store, CLI |
 | `ave_engine/prompts/` | System prompts (pipeline, patient conversation, feedback coach) |
-| `tests/` | Patient-engine state/terminology tests plus feedback coach tests and fixtures |
+| `tests/` | Patient-engine state/terminology tests, feedback coach tests and fixtures, and the patient test set (`patient_eval.py`, paid, run by hand) |
 | `scripts/setup.sh` | Creates `.venv` and installs everything |
 
 ## Tests
@@ -166,3 +166,14 @@ cd backend
 ```
 
 It passes when every "good" interview scores higher than every "poor" one.
+
+Patient test set (MVP 9): asks the real patient engine the student questions in each case's `tests`
+(`cases/cases.json`) and checks every reply in code: disclosure, withholding, no invented symptoms,
+consistency between turn 2 and turn 12, lay language, persona contrast and, for breaking bad news,
+the patient's reactions. It writes `../docs/patient-eval.md`. Replies are cached, so re-running an
+unchanged engine is free; `--dry-run` lists the tests and the number of calls first.
+
+```bash
+.venv/bin/python -m tests.patient_eval --case chest-02 --dry-run
+.venv/bin/python -m tests.patient_eval --case chest-02
+```

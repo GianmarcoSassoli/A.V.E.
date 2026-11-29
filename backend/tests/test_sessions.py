@@ -16,7 +16,7 @@ os.environ.setdefault("OPENAI_USAGE_LOG", str(Path(_TMP) / "usage.jsonl"))
 os.environ.setdefault("OPENAI_CACHE_DIR", str(Path(_TMP) / "cache"))
 os.environ.setdefault("AVE_SESSIONS_DIR", str(Path(_TMP) / "sessions"))
 
-from ave_engine.sessions import SessionStore, progress  # noqa: E402
+from ave_engine.sessions import SessionStore, one_line_summary, progress  # noqa: E402
 
 
 def report(total, areas, covered=(), missed=()):
@@ -82,6 +82,18 @@ class StoreTest(unittest.TestCase):
         self.assertEqual((item["factsCovered"], item["factsTotal"]), (1, 3))
         self.assertNotIn("report", item)
         self.assertNotIn("turns", item)
+
+
+class SummaryTest(unittest.TestCase):
+    def test_history_summary(self):
+        line = one_line_summary(report(50, (40, 60, 50), ["pain"], ["fever"]))
+        self.assertEqual(line, "Uncovered 1 of 2 case facts; strongest in communication, weakest in history taking.")
+
+    def test_bad_news_summary_uses_its_area_labels(self):
+        rep = {**report(50, (40, 60, 50), ["support"], ["fears"]), "kind": "bad_news",
+               "area_labels": {"history": "Patient's perspective", "communication": "Delivering the news", "structure": "SPIKES steps"}}
+        self.assertEqual(one_line_summary(rep), "Found out 1 of 2 things about the patient's view; "
+                                                "strongest in delivering the news, weakest in patient's perspective.")
 
 
 class EndpointTest(unittest.TestCase):

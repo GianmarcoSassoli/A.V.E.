@@ -291,15 +291,21 @@ def _person(name: str | None) -> str:
 # only older faces are greenscreen-only head-and-shoulders shots, which the
 # patient panel shows fine (it keeps the head in view). Actors missing here count
 # as DEFAULT_APPARENT_AGE.
-APPARENT_AGE = {
-    # female
+FEMALE_ACTORS = {
     "alyssa": 22, "amber": 22, "lily": 25, "kayla": 28, "fiona": 30, "lana": 30,
     "mary": 32, "anita": 33, "diana": 33, "ella": 45, "sophia": 50, "flora": 53,
-    # male
+}
+MALE_ACTORS = {
     "eugene": 24, "dylan": 27, "rian": 27, "adam": 28, "jaimie": 22, "arran": 30,
     "matt": 30, "alex": 30, "william": 32, "jack": 32, "joseph": 38, "frank": 40,
     "darren": 45, "owen": 60,
 }
+APPARENT_AGE = {**FEMALE_ACTORS, **MALE_ACTORS}
+# D-ID's own "gender" label is wrong for some outfits: in Nov 2026 eight female
+# presenters were labelled male (Alyssa, Ella, Flora, Kayla, Mary and Sophia outfits,
+# e.g. v2_public_sophia@_gLRwJY9xm), and a 60-69 man got Sophia's face. The sex of a
+# known actor therefore comes from these tables; D-ID's label only for unknown actors.
+ACTOR_SEX = {**{name: "female" for name in FEMALE_ACTORS}, **{name: "male" for name in MALE_ACTORS}}
 DEFAULT_APPARENT_AGE = 30
 # Full-body greenscreen shots: in the 16:9 patient panel the patient is a small figure.
 FULL_BODY_ACTORS = {"benjamin", "ethan", "lucas"}
@@ -325,6 +331,11 @@ def apparent_age(presenter: dict[str, Any]) -> int:
     return APPARENT_AGE.get(_person(presenter.get("name")), DEFAULT_APPARENT_AGE)
 
 
+def presenter_sex(presenter: dict[str, Any]) -> str | None:
+    """The actor's sex from ACTOR_SEX, else D-ID's label (sometimes wrong, see ACTOR_SEX)."""
+    return ACTOR_SEX.get(_person(presenter.get("name"))) or presenter.get("gender")
+
+
 def pick_presenter(
     presenters: list[dict[str, Any]],
     sex: str,
@@ -341,7 +352,7 @@ def pick_presenter(
         and _person(p.get("name")) not in FULL_BODY_ACTORS
     ]
     if sex in ("female", "male"):
-        usable = [p for p in usable if p.get("gender") == sex]
+        usable = [p for p in usable if presenter_sex(p) == sex]
     if not usable:
         raise AvatarError(f"D-ID has no stock presenter for sex '{sex}'.")
 
@@ -522,7 +533,9 @@ def main() -> None:
         return
     if args.presenters:
         for p in list_presenters():
-            print(f"{p.get('presenter_id')}  {p.get('gender')}  {p.get('name') or ''}")
+            sex = presenter_sex(p)
+            note = f"  (D-ID says {p.get('gender')})" if sex != p.get("gender") else ""
+            print(f"{p.get('presenter_id')}  {sex}  {p.get('name') or ''}{note}")
         return
 
     for scenario in CaseRepository(avatars=store).list_scenarios():

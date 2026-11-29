@@ -146,6 +146,7 @@ export default async function Home({
                 </span>
               )}
               <span className="case-tags">
+                {scenario.kind === "bad_news" && <span className="case-kind">Breaking bad news</span>}
                 <span className={`difficulty difficulty-${scenario.difficulty}`}>
                   {DIFFICULTY_LABEL[scenario.difficulty]}
                 </span>
@@ -162,7 +163,7 @@ export default async function Home({
 
             <div className="case-card-footer">
               <span className="case-start">
-                {isCompleted(scenario) ? "View sessions" : "Start interview"}
+                {isCompleted(scenario) ? "View sessions" : scenario.kind === "bad_news" ? "Start conversation" : "Start interview"}
                 <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
                   <path d="M4 10h12M11 5l5 5-5 5" />
                 </svg>

@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { AgentManager, TtsProvider } from "@d-id/client-sdk";
-import { HandsFreeListener } from "@/lib/stt";
+import { HandsFreeListener, speechServiceMissing } from "@/lib/stt";
 import { VoiceGate } from "@/lib/voiceGate";
 import { DIFFICULTY_LABEL } from "@/lib/difficulty";
 import { PUBLIC_BACKEND_URL } from "@/lib/backend";
@@ -29,8 +29,14 @@ type ChatMessage = {
   speech?: Speech;
   interrupted?: boolean;
 };
-/** Per-turn timing retained in the console for diagnostics. */
+/** Per-turn timing from sending the question: the model alone, the reply text back in the
+ * browser, and the avatar starting to speak. Shown under the patient's name. */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
+/** How the latest turn ended: "waiting" for the voice, "done" (voice started, or the text
+ * of a text-only case), or "no_voice" (the avatar never said it). */
+type TurnOutcome = "waiting" | "done" | "no_voice";
+/** `last`: the latest turn; `done`: the reply time of every "done" turn, for the session median. */
+type LatencyView = { last: TurnLatency; outcome: TurnOutcome; done: number[] };
 /** Emotion and intensity returned by the backend for voice delivery. */
 type Emotion = { label: string; intensity: number };
 
@@ -55,6 +61,19 @@ function voiceRate(voice?: TtsProvider | null): number {
     (voice as { voiceConfig?: { rate?: string } } | null | undefined)?.voiceConfig?.rate ?? "",
   );
   return Number.isFinite(rate) && rate > 0 ? rate : 1;
+}
+
+/** The pause after the student stops talking that ends their turn (lib/stt.ts), not in the reply time. */
+const END_OF_TURN_PAUSE_S = 1.1;
+
+function seconds(ms: number): string {
+  return `${(ms / 1000).toFixed(1)} s`;
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 /** How long a new answer waits for a cut-off one to finish playing muted in the background. */
@@ -119,6 +138,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
 
   const avatar = scenario.avatar;
   const agentName = scenario.patientName;
+  const badNews = scenario.kind === "bad_news";
   const [connection, setConnection] = useState<ConnectionStatus>("disconnected");
   const [activity, setActivity] = useState<Activity>("idle");
   const [micOn, setMicOn] = useState(false);
@@ -128,6 +148,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const [liveVisible, setLiveVisible] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [latency, setLatency] = useState<LatencyView | null>(null);
   const conversationRef = useRef<HTMLDivElement>(null);
   /** Follow new messages only while the student is at the bottom, not while reading back. */
   const followChatRef = useRef(true);
@@ -277,7 +298,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     }
     const timer = setInterval(() => {
       const gate = gateRef.current;
-      if (!gate) return;
+      if (!gate) {
+        setMicLevel((previous) => (previous.value === 0 && !previous.voice ? previous : { value: 0, voice: false }));
+        return;
+      }
       const value = Math.min(1, Math.max(0, (gate.level + 70) / 50));
       setMicLevel({ value, voice: gate.level > gate.threshold(speakingLineRef.current !== null) });
     }, 80);
@@ -298,6 +322,16 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       void managerRef.current?.disconnect();
       feedbackAbortRef.current?.abort();
     };
+  }, []);
+
+  /** Puts a turn's timing on screen. Only "done" turns count towards the median, so a
+   * turn whose voice failed does not make the patient look faster than it is. */
+  const showLatency = useCallback((timing: TurnLatency, outcome: TurnOutcome) => {
+    setLatency((previous) => ({
+      last: timing,
+      outcome,
+      done: outcome === "done" ? [...(previous?.done ?? []), timing.speakingMs ?? timing.replyMs] : (previous?.done ?? []),
+    }));
   }, []);
 
   // Loads the agent's details (avatar thumbnail, idle video) without opening the
@@ -345,6 +379,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       if (latencyRef.current) {
         latencyRef.current = { ...latencyRef.current, speakingMs };
         console.info("[turn timing]", latencyRef.current);
+        showLatency(latencyRef.current, "done");
       }
     };
     return did.createAgentManager(avatar.agentId, {
@@ -415,7 +450,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         },
       },
     });
-  }, [avatar, endSpeech, flushSpeech, startSpeech]);
+  }, [avatar, endSpeech, flushSpeech, showLatency, startSpeech]);
 
   // Show the patient's avatar and connect to it as soon as the page opens.
   useEffect(() => {
@@ -604,6 +639,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         llmMs: result.meta?.llm_ms ?? 0,
         replyMs: Math.round(performance.now() - started),
       };
+      showLatency(latencyRef.current, avatar ? "waiting" : "done");
       turnStartRef.current = avatar ? started : null;
       const replyId = nextId();
       if (avatar) {
@@ -620,12 +656,23 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         pushMessage({ id: replyId, role: "assistant", content: result.response });
       }
       const spoken = await speak(result.response, result.voice);
-      if (!spoken) flushSpeech();
+      if (!spoken) {
+        flushSpeech();
+        // No voice this turn: the reply is only on screen.
+        if (latencyRef.current && turnStartRef.current === started) {
+          turnStartRef.current = null;
+          showLatency(latencyRef.current, "no_voice");
+        }
+      }
       else if (pendingSpeechRef.current === replyId) {
         // Never leave a reply hidden if the avatar does not start talking.
         clearSpeechTimeout();
         speechTimeoutRef.current = setTimeout(() => {
           if (pendingSpeechRef.current === replyId) flushSpeech();
+          if (latencyRef.current && turnStartRef.current === started) {
+            turnStartRef.current = null;
+            showLatency(latencyRef.current, "no_voice");
+          }
         }, SPEECH_START_TIMEOUT_MS);
       }
     } catch (caught) {
@@ -636,7 +683,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       setActivity(restingActivity());
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
     }
-  }, [avatar, clearSpeechTimeout, flushSpeech, pushMessage, scenario.id, speak]);
+  }, [avatar, clearSpeechTimeout, flushSpeech, pushMessage, scenario.id, showLatency, speak]);
 
   /** The student cuts the patient off: stop (or silence) the answer and keep only the part
    * they heard, ending in "—", so the transcript, the next reply and the feedback match
@@ -704,10 +751,19 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       setError("Speech recognition is not supported here. Use Chrome or Edge, or type a message.");
       return;
     }
+    const missing = speechServiceMissing();
+    if (missing) {
+      setError(missing);
+      return;
+    }
     setError(null);
     setTranscript("");
     warmUp();
-    const listener = new HandsFreeListener("en-US", {
+    const dropGate = () => {
+      gateRef.current?.stop();
+      gateRef.current = null;
+    };
+    const listener: HandsFreeListener = new HandsFreeListener("en-US", {
       onPartial: setTranscript,
       onUtterance: handleUtterance,
       onBargeIn: interruptPatient,
@@ -715,11 +771,30 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         setError(message);
         if (fatal) {
           listenerRef.current = null;
+          dropGate();
           micOnRef.current = false;
           setMicOn(false);
           setActivity((current) => (current === "listening" ? "idle" : current));
         }
       },
+      // The loudness check is extra: without it (no permission, old browser) listening still
+      // works. Its microphone opens only once recognition has its own, so the two never race.
+      onAudioStart() {
+        if (!VoiceGate.isSupported() || gateRef.current || listenerRef.current !== listener) return;
+        const gate = new VoiceGate();
+        gateRef.current = gate;
+        gate
+          .start()
+          .then(() => {
+            if (gateRef.current === gate && listenerRef.current === listener) listener.gate = gate;
+            else gate.stop();
+          })
+          .catch((caught: unknown) => {
+            if (gateRef.current === gate) gateRef.current = null;
+            console.warn("Voice gate unavailable; listening without the loudness check.", caught);
+          });
+      },
+      onGateDropped: dropGate,
     });
     if (speakingLineRef.current) listener.setEcho(speakingLineRef.current);
     listenerRef.current = listener;
@@ -727,21 +802,6 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setMicOn(true);
     setActivity((current) => (current === "idle" ? "listening" : current));
     listener.start();
-    // The loudness check is extra: without it (no permission, old browser) listening still works.
-    if (VoiceGate.isSupported()) {
-      const gate = new VoiceGate();
-      gateRef.current = gate;
-      gate
-        .start()
-        .then(() => {
-          if (gateRef.current === gate && listenerRef.current === listener) listener.gate = gate;
-          else gate.stop();
-        })
-        .catch((caught: unknown) => {
-          if (gateRef.current === gate) gateRef.current = null;
-          console.warn("Voice gate unavailable; listening without the loudness check.", caught);
-        });
-    }
   }, [handleUtterance, interruptPatient, stopMic, warmUp]);
 
   const submitText = useCallback(
@@ -816,6 +876,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setEnded(null);
     setFeedback({ status: "loading" });
     latencyRef.current = null;
+    setLatency(null);
     silencedRef.current = false;
     speakingLineRef.current = null;
     if (liveVideoRef.current) liveVideoRef.current.muted = false;
@@ -862,7 +923,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         <>
           <section className="intro">
             <div>
-              <p className="eyebrow">Patient interview</p>
+              <p className="eyebrow">{badNews ? "Breaking bad news" : "Patient interview"}</p>
               <h1>{scenario.patientName}</h1>
               <div className="intro-meta">
                 <span className={`difficulty difficulty-${scenario.difficulty}`}>
@@ -872,8 +933,10 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               </div>
             </div>
             <p className="intro-copy">
-              <strong>Your task.</strong> {scenario.task} Ask clear questions, listen closely, and
-              follow the details that matter.
+              <strong>Your task.</strong> {scenario.task}{" "}
+              {badNews
+                ? "Find out what the patient already knows, prepare them, give the news in plain words, then give them time."
+                : "Ask clear questions, listen closely, and follow the details that matter."}
             </p>
           </section>
 
@@ -889,6 +952,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   {activityLabel}
                 </span>
               </div>
+              <TurnTiming latency={latency} voice={Boolean(avatar)} />
 
               <div className="video-frame">
                 <video
@@ -1061,7 +1125,11 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                       <path d="M11 12h10M11 16h7" />
                     </svg>
                     <strong>Your conversation will appear here</strong>
-                    <p>The patient is waiting for you: greet them and ask what brings them in, then follow up on what they tell you.</p>
+                    <p>
+                      {badNews
+                        ? "The patient is waiting for their results: introduce yourself and find out what they already know before you give the news."
+                        : "The patient is waiting for you: greet them and ask what brings them in, then follow up on what they tell you."}
+                    </p>
                   </div>
                 )}
               </div>
@@ -1126,5 +1194,35 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
         <span>Use Chrome or Edge for the best voice experience</span>
       </footer>
     </main>
+  );
+}
+
+/** The reply time of the last turn and the session median, always visible during the
+ * interview (CLAUDE.md: measure every turn end to end and keep it visible). */
+function TurnTiming({ latency, voice }: { latency: LatencyView | null; voice: boolean }) {
+  if (!latency) {
+    return <p className="turn-latency">Reply time is measured from your first question.</p>;
+  }
+  const { last, outcome, done } = latency;
+  const parts = [
+    `model ${seconds(last.llmMs)}`,
+    `reply text ${seconds(last.replyMs)}`,
+    ...(last.speakingMs !== undefined ? [`voice started ${seconds(last.speakingMs)}`] : []),
+  ];
+  const title =
+    `From sending your question to the patient ${voice ? "starting to speak" : "answering"}. Last turn: ${parts.join(", ")}. ` +
+    `When you talk, the ${END_OF_TURN_PAUSE_S} s pause that ends your turn comes before this.`;
+  return (
+    <p className="turn-latency" title={title}>
+      <strong>
+        {outcome === "waiting"
+          ? `Reply text ${seconds(last.replyMs)}, voice starting…`
+          : outcome === "no_voice"
+            ? `Reply text ${seconds(last.replyMs)} · the voice did not start`
+            : `Reply ${seconds(last.speakingMs ?? last.replyMs)}`}
+      </strong>
+      {done.length > 1 && <> · median {seconds(median(done))} over {done.length} turns</>}
+      <span className="sr-only"> ({parts.join(", ")})</span>
+    </p>
   );
 }
