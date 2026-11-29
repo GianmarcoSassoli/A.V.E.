@@ -3040,3 +3040,203 @@ button.level-chip:disabled:hover {
 .mic-off-button:hover:not(:disabled) {
   background: #f6dada;
 }
+
+/* Coach mode: a hints toggle in the patient header and a note over the video when the
+   patient's emotion changes, then how the student's answer went (lib/coach.ts). */
+.patient-card-status {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.coach-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px 6px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--navy-soft);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.coach-toggle:hover {
+  border-color: #c3cfca;
+}
+
+.coach-switch {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  border-radius: 999px;
+  background: #c9d3cf;
+  transition: background 160ms ease;
+}
+
+.coach-switch::after {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #fff;
+  content: "";
+  transition: transform 160ms ease;
+}
+
+.coach-toggle-on {
+  border-color: rgb(8 127 116 / 35%);
+  color: var(--teal-dark);
+}
+
+.coach-toggle-on .coach-switch {
+  background: var(--teal);
+}
+
+.coach-toggle-on .coach-switch::after {
+  transform: translateX(10px);
+}
+
+.coach-score {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--teal-soft);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Below the video, never over the patient's face. The space is kept while hints are on,
+   so the buttons underneath do not jump when a note comes or goes. */
+.coach-panel {
+  display: flex;
+  min-height: 66px;
+  align-items: stretch;
+  margin-top: 12px;
+}
+
+.coach-idle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px dashed var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 0.74rem;
+}
+
+.coach-note {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 8px 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  border-radius: 10px;
+  background: #fffaf0;
+  color: var(--navy);
+  animation: coach-in 220ms ease-out;
+}
+
+.coach-note > div {
+  flex: 1;
+}
+
+.coach-note strong {
+  display: block;
+  font-size: 0.78rem;
+}
+
+.coach-note p {
+  margin: 2px 0 0;
+  color: var(--navy-soft);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+.coach-note-icon {
+  display: grid;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff6de;
+  color: var(--amber);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.coach-note-better {
+  border-left-color: var(--teal);
+  background: #f1f9f6;
+}
+
+.coach-note-better .coach-note-icon {
+  background: var(--teal-soft);
+  color: var(--teal-dark);
+  animation: coach-pop 420ms ease-out;
+}
+
+.coach-note-worse {
+  border-left-color: var(--red);
+  background: #fdf4f4;
+}
+
+.coach-note-worse .coach-note-icon {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.coach-note-same {
+  border-left-color: #849590;
+  background: var(--surface);
+}
+
+.coach-note-same .coach-note-icon {
+  background: var(--surface-soft);
+  color: var(--navy-soft);
+}
+
+.coach-note-close {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.coach-note-close:hover {
+  background: var(--surface-soft);
+}
+
+@keyframes coach-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: none; }
+}
+
+@keyframes coach-pop {
+  0% { transform: scale(0.6); }
+  60% { transform: scale(1.2); }
+  100% { transform: scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .coach-note,
+  .coach-note-better .coach-note-icon {
+    animation: none;
+  }
+}

@@ -333,7 +333,6 @@ class PatientConversation:
         context = _sheet({
             **case,
             "difficulty": {"level": difficulty, **DIFFICULTY_POLICIES[difficulty]},
-            "session_state": state.public_context(),
             "response_contract": {
                 "disclosures": "Decided first: each fact this reply will communicate, how the student asked about it (broad, direct, follow_up, or volunteered) and the hint/partial/full level the difficulty policy gives for that.",
                 "reply": "Natural spoken patient response that communicates exactly those facts at exactly those levels, usually 2-4 short sentences for a health question, with no medical terminology.",
@@ -341,6 +340,11 @@ class PatientConversation:
                 "intensity": "A number from 0 to 1 describing how strongly the emotion is expressed.",
             },
         })
+        # The session state changes most turns, so it goes just before the newest
+        # question: the case sheet and earlier turns stay a cacheable prefix.
+        session_state = "PATIENT ENGINE SESSION STATE\n" + json.dumps(
+            {"session_state": state.public_context()}, indent=1, ensure_ascii=False
+        )
 
         # The student speaks first. The patient's reason for attending is in the
         # context and is disclosed in response to the greeting or first question.
@@ -353,6 +357,8 @@ class PatientConversation:
             model=load_openai_settings().model_fast,
             system=self._system,
             context=_mint(context),
+            late_context=_mint(session_state),
+            cache_prefix=True,
             messages=messages,
             temperature=REPLY_TEMPERATURE,
             json_schema={"name": "patient_turn", "schema": strict_json_schema(PatientTurnOutput)},
@@ -375,25 +381,26 @@ class PatientConversation:
                     raise OpenAICallError(f"The patient returned an invalid structured response: {message}") from error
                 raise
             words = _same_words(output.reply)
-            if words in earlier and len(words.split()) >= REPEAT_MIN_WORDS and request.context and attempt + 1 < REPLY_ATTEMPTS:
-                request = replace(request, context=_mint(context + REPEAT_NOTE))
+            if words in earlier and len(words.split()) >= REPEAT_MIN_WORDS and attempt + 1 < REPLY_ATTEMPTS:
+                # In the late context, so the case sheet stays a cached prefix.
+                request = replace(request, late_context=_mint(session_state + REPEAT_NOTE))
                 continue
             break
-
-        self._states.apply(
-            state.id,
-            fact_ids,
-            [(item.fact_id, item.level) for item in output.disclosures],
-            output.emotion,
-        )
-        reply = sanitize_medical_language(output.reply, jargon)
-        if not reply:
-            reply = "I'm sorry, I'm not quite sure how to answer that."
 
         emotion, intensity = normalise(output.emotion, output.intensity)
         cap = self.max_intensity(scenario_id)
         if cap is not None:
             intensity = min(intensity, cap)
+        self._states.apply(
+            state.id,
+            fact_ids,
+            [(item.fact_id, item.level) for item in output.disclosures],
+            emotion,
+            intensity,
+        )
+        reply = sanitize_medical_language(output.reply, jargon)
+        if not reply:
+            reply = "I'm sorry, I'm not quite sure how to answer that."
         avatar = self._cases.avatars.get(scenario_id)
         return PatientReply(
             text=reply,

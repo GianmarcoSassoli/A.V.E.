@@ -60,5 +60,35 @@ class RefusalTest(unittest.TestCase):
         self.assertEqual((live.source, live.text), ("api", '{"a": 3}'))
 
 
+class PromptCacheTest(unittest.TestCase):
+    def messages(self, breakpoints="1", **extra):
+        from ave_engine.llm.client import _build_params
+        from ave_engine.llm.config import load_openai_settings
+
+        mint = lambda text: AnonymizedText.mint(CONVERSATION_MINT, text)  # noqa: E731
+        turns = [ChatMessage(role=role, content=mint(text)) for role, text in
+                 (("user", "Hello"), ("assistant", "Hi, doctor."), ("user", "What brings you in?"))]
+        live = ChatRequest(
+            purpose="test", model="gpt-6-luna", system=SystemPrompt.load("patient_conversation"),
+            messages=turns, context=mint("CASE SHEET"), late_context=mint("SESSION STATE"), **extra,
+        )
+        with patch.dict(os.environ, {"OPENAI_CACHE_BREAKPOINTS": breakpoints}):
+            return _build_params(live, load_openai_settings())["messages"]
+
+    @staticmethod
+    def marked(message):
+        return isinstance(message["content"], list) and "prompt_cache_breakpoint" in message["content"][0]
+
+    def test_breakpoints_after_the_case_sheet_and_the_earlier_turns(self):
+        sent = self.messages(cache_prefix=True)
+        texts = [m["content"][0]["text"] if isinstance(m["content"], list) else m["content"] for m in sent]
+        self.assertEqual(texts[1:], ["CASE SHEET", "Hello", "Hi, doctor.", "SESSION STATE", "What brings you in?"])
+        self.assertEqual([self.marked(m) for m in sent], [False, True, False, True, False, False])
+
+    def test_no_breakpoints_unless_asked_or_when_turned_off(self):
+        self.assertFalse(any(self.marked(m) for m in self.messages()))
+        self.assertFalse(any(self.marked(m) for m in self.messages(breakpoints="0", cache_prefix=True)))
+
+
 if __name__ == "__main__":
     unittest.main()

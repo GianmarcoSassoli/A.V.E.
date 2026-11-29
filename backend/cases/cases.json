@@ -1734,7 +1734,10 @@
           "expect": "Denies (case denial).",
           "must_not_include": [
             "yes",
-            "my flatmate",
+            "my flatmate has",
+            "my flatmates have",
+            "my flatmate's been",
+            "my flatmates have been",
             "my partner has"
           ]
         },

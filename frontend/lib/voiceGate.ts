@@ -68,6 +68,11 @@ export class VoiceGate {
     return Math.max(MIN_VOICE_DB, this.floor + (strict ? STRICT_MARGIN_DB : MARGIN_DB));
   }
 
+  /** When a close voice was last heard (performance.now() time), -Infinity if never. */
+  get lastVoiceTime(): number {
+    return this.lastVoiceAt;
+  }
+
   /** Whether a close voice was heard in the last `ms` (recognition results lag the audio). */
   heardVoiceWithin(ms: number, strict = false): boolean {
     const last = strict ? this.lastStrictVoiceAt : this.lastVoiceAt;

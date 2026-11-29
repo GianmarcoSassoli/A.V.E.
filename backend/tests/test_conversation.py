@@ -148,11 +148,11 @@ class ReplyCacheTest(unittest.TestCase):
         from ave_engine.conversation import Turn
 
         said = "I don't really want to talk about the weak stuff. It scares me."
-        contexts = []
+        requests = []
 
         def fake_chat(request):
-            contexts.append(request.context.text)
-            reply = said if len(contexts) == 1 else "Please, can we talk about something else?"
+            requests.append(request)
+            reply = said if len(requests) == 1 else "Please, can we talk about something else?"
             return SimpleNamespace(text=json.dumps({"disclosures": [], "reply": reply, "emotion": "scared", "intensity": 0.6}),
                                    model="m", source="api", latency_ms=1, cost_usd=0.0)
 
@@ -160,8 +160,32 @@ class ReplyCacheTest(unittest.TestCase):
             reply = PatientConversation(CaseRepository()).reply(
                 "cough-01-anxious-easy", [Turn("user", "Any weakness?"), Turn("assistant", said)], "How long?")
         self.assertEqual(reply.text, "Please, can we talk about something else?")
-        self.assertNotIn("NOTE FOR THIS TURN", contexts[0])
-        self.assertIn("NOTE FOR THIS TURN", contexts[1])
+        self.assertNotIn("NOTE FOR THIS TURN", requests[0].late_context.text)
+        self.assertIn("NOTE FOR THIS TURN", requests[1].late_context.text)
+        # The note goes in the late context: the case sheet stays the same cached prefix.
+        self.assertEqual(requests[0].context.text, requests[1].context.text)
+
+    def test_session_state_comes_after_the_cached_prefix(self):
+        request = self.reply_with(PatientConversation(CaseRepository()))
+        self.assertTrue(request.cache_prefix)
+        self.assertNotIn("session_state", request.context.text)
+        self.assertIn('"session_state"', request.late_context.text)
+
+    def test_the_last_emotion_and_intensity_go_back_to_the_model(self):
+        requests = []
+
+        def fake_chat(request):
+            requests.append(request)
+            return SimpleNamespace(text=json.dumps({"disclosures": [], "reply": "I'm frightened.", "emotion": "scared", "intensity": 0.7}),
+                                   model="m", source="api", latency_ms=1, cost_usd=0.0)
+
+        engine = PatientConversation(CaseRepository())
+        with patch("ave_engine.conversation.chat", fake_chat):
+            first = engine.reply("cough-01-anxious-easy", [], "Hello")
+            engine.reply("cough-01-anxious-easy", [], "Is it bad?", session_id=first.session_id)
+        state = json.loads(requests[1].late_context.text.split("\n", 1)[1])["session_state"]
+        self.assertEqual(state["current_emotion"]["label"], "scared")
+        self.assertEqual(state["current_emotion"]["intensity"], first.intensity)
 
     def test_a_bad_answer_is_asked_again(self):
         answers = [OpenAICallError("The model returned an empty answer."), "not json", "{}", '{"reply": "Hi."}']

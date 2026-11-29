@@ -14,7 +14,7 @@ same disease that feel different, and a demo that works (slide 10: plan for a lo
    avatar a case runs as text chat. Martin speaks with the anxious ElevenLabs voice and Gary with
    the dismissive one (their temperaments in `ave_engine/cases.py`).
 3. **Budget**: `cd backend && .venv/bin/python -m ave_engine.llm.usage` shows what has been spent
-   of `OPENAI_MAX_SPEND_USD`. One patient reply costs about $0.0008.
+   of `OPENAI_MAX_SPEND_USD`. One patient reply costs about $0.0005 on the first turn and about $0.0001 after it (prompt cache).
 4. **Proof table**: `docs/patient-eval.md` is the pass/fail table of the patient test set. Re-run
    it after any change to the patient prompt or a case (cached replies are free):
    `cd backend && .venv/bin/python -m tests.patient_eval --case chest-02 --case news-01`.
@@ -40,6 +40,8 @@ same disease that feel different, and a demo that works (slide 10: plan for a lo
    people: Martin frightened and over-explaining, Gary deadpan and playing it down.
 2. **Fast replies**: point at the "Reply 1.4 s · median …" line under the patient's name. It is
    measured every turn, from sending the question to the patient starting to speak.
+   **Hints** (optional, Martin): turn on "Hints" in the patient card. When he gets frightened a tip
+   appears under the video; answer it with empathy and the next note says "Well done".
 3. **Feedback**: press End session. Show the score, the history the student collected (grouped as
    a doctor writes it up, next to the topics they missed) and the tips.
 4. **Breaking bad news** (slide 3): open Helen Carter. Give the news once bluntly ("You have bowel

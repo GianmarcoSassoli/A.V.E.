@@ -13,6 +13,7 @@ import FeedbackReportView from "@/components/FeedbackReport";
 import SpokenText, { DEFAULT_MS_PER_CHAR, measuredMsPerChar, speechChars } from "@/components/SpokenText";
 import { createVoiceMeter, type VoiceMeter } from "@/lib/voiceMeter";
 import { fetchFeedback, type FeedbackState, type FeedbackTurn } from "@/lib/feedback";
+import { COACH_STORAGE_KEY, step as coachStep, type CoachNote, type CoachScore, type Moment } from "@/lib/coach";
 
 type ConnectionStatus = "disconnected" | "connecting" | "connected";
 type Activity = "idle" | "listening" | "thinking" | "talking";
@@ -167,6 +168,72 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
   const wasLiveRef = useRef(false);
   /** warmUp, for the page-load effect that runs before it is defined. */
   const warmUpRef = useRef<() => void>(() => undefined);
+
+  // Coach mode (lib/coach.ts): optional hints when the patient's emotion changes, and
+  // whether the student's answer helped. Off by default; the choice is remembered.
+  const [coachOn, setCoachOn] = useState(false);
+  const coachOnRef = useRef(false);
+  const [coachNote, setCoachNote] = useState<CoachNote | null>(null);
+  const [coachScore, setCoachScore] = useState<CoachScore>({ handled: 0, moments: 0 });
+  /** The open moment the student's next answer is judged against, and the reply that opened it. */
+  const momentRef = useRef<(Moment & { replyId: string }) | null>(null);
+  /** The emotion of the previous patient reply, to spot a change. */
+  const lastEmotionRef = useRef<Emotion | null>(null);
+
+  useEffect(() => {
+    let saved = false;
+    try {
+      saved = window.localStorage.getItem(COACH_STORAGE_KEY) === "on";
+    } catch {
+      // Storage blocked (private window, site data off): hints start off.
+    }
+    coachOnRef.current = saved;
+    setCoachOn(saved);
+  }, []);
+
+  const resetCoach = useCallback(() => {
+    momentRef.current = null;
+    lastEmotionRef.current = null;
+    setCoachNote(null);
+    setCoachScore({ handled: 0, moments: 0 });
+  }, []);
+
+  const toggleCoach = useCallback(() => {
+    const next = !coachOnRef.current;
+    coachOnRef.current = next;
+    setCoachOn(next);
+    try {
+      window.localStorage.setItem(COACH_STORAGE_KEY, next ? "on" : "off");
+    } catch {
+      // Not remembered, but the toggle still works for this page.
+    }
+    momentRef.current = null;
+    setCoachNote(null);
+  }, []);
+
+  /** A patient reply arrived: judge the open moment, or look for a new one. */
+  const coachReply = useCallback((replyId: string, emotion: Emotion | undefined) => {
+    const previous = lastEmotionRef.current;
+    if (emotion) lastEmotionRef.current = emotion;
+    console.info("[coach] emotion", emotion);
+    if (!coachOnRef.current || !emotion) return;
+
+    let open = momentRef.current;
+    // A moment opened by a reply the student never heard (cut off before it played) is dropped.
+    if (open && !messagesRef.current.some((message) => message.id === open?.replyId)) open = null;
+    const result = coachStep(open, previous, replyId, emotion);
+    momentRef.current = result.moment
+      ? { ...result.moment, replyId: result.opened ? replyId : open?.replyId ?? replyId }
+      : null;
+    if (result.opened || result.handled) {
+      setCoachScore((score) => ({
+        handled: score.handled + (result.handled ? 1 : 0),
+        moments: score.moments + (result.opened ? 1 : 0),
+      }));
+    }
+    // A reply with nothing to say keeps the last note up (e.g. "Well done") until the next question.
+    if (result.note) setCoachNote(result.note);
+  }, []);
 
   const sessionOpen = connection !== "disconnected";
   /** What the patient does when it is not thinking or talking: listen while the mic is open. */
@@ -606,9 +673,12 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     flushSpeech();
     const history = messagesRef.current.map(({ role, content }) => ({ role, content }));
 
-    setTranscript(cleanMessage);
+    // The question is in the conversation now; the live box is only for words being heard.
+    setTranscript("");
     const messageId = nextId();
     pushMessage({ id: messageId, role: "user", content: cleanMessage });
+    // "Well done" and co. are about the last answer: they go once the student moves on.
+    setCoachNote((note) => (note && note.kind !== "cue" ? null : note));
     setActivity("thinking");
     setError(null);
     const started = performance.now();
@@ -655,6 +725,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       } else {
         pushMessage({ id: replyId, role: "assistant", content: result.response });
       }
+      coachReply(replyId, result.emotion);
       const spoken = await speak(result.response, result.voice);
       if (!spoken) {
         flushSpeech();
@@ -683,7 +754,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
       setActivity(restingActivity());
       setError(caught instanceof Error ? caught.message : "The patient could not respond.");
     }
-  }, [avatar, clearSpeechTimeout, flushSpeech, pushMessage, scenario.id, showLatency, speak]);
+  }, [avatar, clearSpeechTimeout, coachReply, flushSpeech, pushMessage, scenario.id, showLatency, speak]);
 
   /** The student cuts the patient off: stop (or silence) the answer and keep only the part
    * they heard, ending in "—", so the transcript, the next reply and the feedback match
@@ -873,6 +944,7 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     interviewSessionRef.current = null;
     messagesRef.current = [];
     setMessages([]);
+    resetCoach();
     setEnded(null);
     setFeedback({ status: "loading" });
     latencyRef.current = null;
@@ -888,7 +960,12 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
     setLiveFailed(null);
     wasLiveRef.current = false;
     setRound((current) => current + 1);
-  }, []);
+  }, [resetCoach]);
+
+  // A coach note appears with its reply: in voice mode once the patient starts saying it.
+  const coachVisible = coachOn && Boolean(coachNote) && messages.some(
+    (message) => message.id === coachNote?.replyId && message.speech?.phase !== "waiting",
+  );
 
   const activityLabel = {
     idle: "Waiting for you",
@@ -947,10 +1024,27 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   <span className="section-kicker">Virtual patient</span>
                   <h2>{agentName}</h2>
                 </div>
-                <span className={`activity activity-${activity}`} aria-live="polite">
-                  <span className="activity-pulse" />
-                  {activityLabel}
-                </span>
+                <div className="patient-card-status">
+                  <button
+                    type="button"
+                    className={`coach-toggle ${coachOn ? "coach-toggle-on" : ""}`}
+                    onClick={toggleCoach}
+                    aria-pressed={coachOn}
+                    title={coachOn ? "Hints are on: turn them off to practise without help" : "Show hints when the patient's emotions change"}
+                  >
+                    <span className="coach-switch" aria-hidden="true" />
+                    Hints
+                    {coachOn && coachScore.moments > 0 && (
+                      <span className="coach-score" title="Emotional moments handled well">
+                        {coachScore.handled}/{coachScore.moments}
+                      </span>
+                    )}
+                  </button>
+                  <span className={`activity activity-${activity}`} aria-live="polite">
+                    <span className="activity-pulse" />
+                    {activityLabel}
+                  </span>
+                </div>
               </div>
               <TurnTiming latency={latency} voice={Boolean(avatar)} />
 
@@ -1027,6 +1121,32 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
                   </div>
                 )}
               </div>
+
+              {coachOn && (
+                <div className="coach-panel" role="status" aria-live="polite">
+                  {coachVisible && coachNote ? (
+                    <div key={`${coachNote.replyId}-${coachNote.kind}`} className={`coach-note coach-note-${coachNote.kind}`}>
+                      <span className="coach-note-icon" aria-hidden="true">
+                        {{ cue: "!", better: "✓", worse: "↑", same: "…" }[coachNote.kind]}
+                      </span>
+                      <div>
+                        <strong>{coachNote.title}</strong>
+                        <p>{coachNote.detail}</p>
+                      </div>
+                      <button
+                        type="button"
+                        className="coach-note-close"
+                        onClick={() => setCoachNote(null)}
+                        aria-label="Hide hint"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="coach-idle">Hints are on: a tip appears here when the patient’s feelings change.</p>
+                  )}
+                </div>
+              )}
 
               <div className="patient-actions">
                 {micOn ? (
@@ -1137,8 +1257,8 @@ export default function InterviewRoom({ scenario }: { scenario: Scenario }) {
               {transcript && (
                 <div className="live-transcript">
                   <span className="transcript-label">
-                    {micOn && activity === "listening" && <span className="live-dot" />}
-                    {micOn && activity === "listening" ? "Hearing you" : "Last question"}
+                    <span className="live-dot" />
+                    Hearing you
                   </span>
                   <p>{transcript}</p>
                 </div>
