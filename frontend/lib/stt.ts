@@ -210,6 +210,10 @@ export interface CloseVoiceDetector {
 }
 /** How far recognition results may lag the audio they come from. */
 const RESULT_LAG_MS = 1_200;
+/** A result covers the audio since the previous one, so the voice may be that old, up to
+ * this: a cold recognizer (the first words after the mic opens) answers a short "hi" well
+ * over RESULT_LAG_MS after it was said. */
+const MAX_RESULT_WINDOW_MS = 3_000;
 /** With the voice gate, the pause is timed from the student's real end of speech, not from
  * the last (lagging) recognition result; the last result must be this old, so trailing
  * words still arrive. */
@@ -250,6 +254,8 @@ export class HandsFreeListener {
   /** Polls the voice gate for the end of the student's speech while a turn is open. */
   private quietTimer: ReturnType<typeof setInterval> | null = null;
   private lastResultAt = 0;
+  /** When any result last came in, whether or not it counted: the start of the audio the next one covers. */
+  private previousResultAt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   /** Words of the patient's current or just-finished line: stripped from the start of a turn. */
   private echo: Set<string> | null = null;
@@ -345,6 +351,7 @@ export class HandsFreeListener {
     this.seenResults = 0;
     this.startIndex = 0;
     this.voiced = [];
+    this.previousResultAt = 0;
 
     recognition.onresult = (event) => {
       if (this.recognition !== recognition) return;
@@ -397,7 +404,10 @@ export class HandsFreeListener {
     this.seenResults = event.results.length;
     // A phrase counts once a close voice was heard during any of its updates; while the
     // patient talks, the voice must be clearly louder than what is left of its echo.
-    const closeVoice = this.gate ? this.gate.heardVoiceWithin(RESULT_LAG_MS, this.echoLive) : true;
+    const now = performance.now();
+    const voiceWindowMs = Math.min(MAX_RESULT_WINDOW_MS, Math.max(RESULT_LAG_MS, now - this.previousResultAt));
+    this.previousResultAt = now;
+    const closeVoice = this.gate ? this.gate.heardVoiceWithin(voiceWindowMs, this.echoLive) : true;
     for (let index = Math.max(event.resultIndex, this.startIndex); index < event.results.length; index++) {
       this.voiced[index] = this.voiced[index] || closeVoice;
     }
@@ -406,6 +416,10 @@ export class HandsFreeListener {
       if (this.voiced[index]) segments.push(event.results[index][0]?.transcript ?? "");
     }
     const words = joinSegments(segments).split(/\s+/).filter(Boolean);
+    if (!closeVoice) {
+      const latest = event.results[event.results.length - 1]?.[0]?.transcript;
+      if (latest) console.info("[stt] ignored, no close voice heard:", latest, { windowMs: Math.round(voiceWindowMs) });
+    }
 
     // While the patient talks, the leading words that are in its line are its own voice.
     if (this.echo) {

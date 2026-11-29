@@ -25,6 +25,9 @@ class InterviewState:
     difficulty: str
     disclosures: dict[str, DisclosureLevel] = field(default_factory=dict)
     emotion: str = ""
+    # How strongly, 0-1, as last returned: the model moves from it, so feelings change
+    # gradually and the coach hints (frontend/lib/coach.ts) can see the trend.
+    intensity: float | None = None
     updated_at: float = field(default_factory=time.monotonic)
 
     def public_context(self) -> dict:
@@ -32,7 +35,11 @@ class InterviewState:
             "session_id": self.id,
             "difficulty": self.difficulty,
             "facts_already_revealed": self.disclosures,
-            "current_emotion": self.emotion or None,
+            "current_emotion": (
+                {"label": self.emotion, "intensity": self.intensity}
+                if self.emotion and self.intensity is not None
+                else self.emotion or None
+            ),
         }
 
 
@@ -63,6 +70,7 @@ class InterviewStateStore:
         known_fact_ids: set[str],
         disclosures: list[tuple[str, str]],
         emotion: str,
+        intensity: float | None = None,
     ) -> InterviewState | None:
         """Apply only known, monotonic disclosure updates from model output."""
         with self._lock:
@@ -77,6 +85,7 @@ class InterviewStateStore:
                     state.disclosures[fact_id] = level  # type: ignore[assignment]
             if emotion.strip():
                 state.emotion = emotion.strip()[:120]
+                state.intensity = None if intensity is None else round(min(max(intensity, 0.0), 1.0), 2)
             state.updated_at = time.monotonic()
             return state
 

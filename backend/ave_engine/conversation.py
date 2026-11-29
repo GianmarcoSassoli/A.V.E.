@@ -310,20 +310,20 @@ class PatientConversation:
             message = error.errors()[0]["msg"] if error.errors() else "invalid JSON"
             raise OpenAICallError(f"The patient returned an invalid structured response: {message}") from error
 
-        self._states.apply(
-            state.id,
-            fact_ids,
-            [(item.fact_id, item.level) for item in output.disclosures],
-            output.emotion,
-        )
-        reply = sanitize_medical_language(output.reply, jargon)
-        if not reply:
-            reply = "I'm sorry, I'm not quite sure how to answer that."
-
         emotion, intensity = normalise(output.emotion, output.intensity)
         cap = self.max_intensity(scenario_id)
         if cap is not None:
             intensity = min(intensity, cap)
+        self._states.apply(
+            state.id,
+            fact_ids,
+            [(item.fact_id, item.level) for item in output.disclosures],
+            emotion,
+            intensity,
+        )
+        reply = sanitize_medical_language(output.reply, jargon)
+        if not reply:
+            reply = "I'm sorry, I'm not quite sure how to answer that."
         avatar = self._cases.avatars.get(scenario_id)
         return PatientReply(
             text=reply,
