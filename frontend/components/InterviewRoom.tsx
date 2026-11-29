@@ -31,6 +31,7 @@ type ChatMessage = {
 };
 /** Per-turn timing retained in the console for diagnostics. */
 type TurnLatency = { llmMs: number; replyMs: number; speakingMs?: number };
+
 /** Emotion and intensity returned by the backend for voice delivery. */
 type Emotion = { label: string; intensity: number };
 

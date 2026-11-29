@@ -25,6 +25,7 @@ class OpenAISettings:
     model_smart: str
     model_fast: str
     reasoning_effort: str | None
+    cache_breakpoints: bool
     max_spend_usd: float
     usage_log: Path
     cache_dir: Path
@@ -65,6 +66,8 @@ def load_openai_settings() -> OpenAISettings:
         model_smart=_env("OPENAI_MODEL_SMART") or DEFAULT_MODEL_SMART,
         model_fast=_env("OPENAI_MODEL_FAST") or DEFAULT_MODEL_FAST,
         reasoning_effort=effort,
+        # Explicit prompt-cache breakpoints (gpt-5.6 and later). Set 0 for older models.
+        cache_breakpoints=_env("OPENAI_CACHE_BREAKPOINTS") != "0",
         max_spend_usd=max_spend,
         usage_log=_backend_path(_env("OPENAI_USAGE_LOG"), "logs/openai_usage.jsonl"),
         cache_dir=_backend_path(_env("OPENAI_CACHE_DIR"), ".cache/openai"),

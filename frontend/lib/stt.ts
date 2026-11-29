@@ -194,7 +194,7 @@ export function getSttEngine(
 export type HandsFreeHandlers = {
   /** The student's words in the current turn so far ("" when there are none). */
   onPartial(text: string): void;
-  /** The student finished a turn (a pause of `endSilenceMs`). */
+  /** The student finished a turn (a pause of `endSilenceMs`, timed by the voice gate when it is on). */
   onUtterance(text: string): void;
   /** The student started speaking over the patient. */
   onBargeIn(): void;
@@ -205,9 +205,16 @@ export type HandsFreeHandlers = {
 /** Tells whether a close voice was just heard (see lib/voiceGate.ts). */
 export interface CloseVoiceDetector {
   heardVoiceWithin(ms: number, strict?: boolean): boolean;
+  /** When a close voice was last heard (performance.now() time). */
+  readonly lastVoiceTime: number;
 }
 /** How far recognition results may lag the audio they come from. */
 const RESULT_LAG_MS = 1_200;
+/** With the voice gate, the pause is timed from the student's real end of speech, not from
+ * the last (lagging) recognition result; the last result must be this old, so trailing
+ * words still arrive. */
+const RESULT_SETTLE_MS = 300;
+const QUIET_POLL_MS = 50;
 
 /** Words that interrupt on their own when said over the patient. */
 const INTERRUPT_WORDS = new Set(["sorry", "wait", "stop", "excuse", "hold", "hang", "pardon"]);
@@ -240,6 +247,9 @@ export class HandsFreeListener {
   /** Leading words of the current turn that were the patient's voice, not the student. */
   private skipWords = 0;
   private silenceTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Polls the voice gate for the end of the student's speech while a turn is open. */
+  private quietTimer: ReturnType<typeof setInterval> | null = null;
+  private lastResultAt = 0;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   /** Words of the patient's current or just-finished line: stripped from the start of a turn. */
   private echo: Set<string> | null = null;
@@ -258,7 +268,7 @@ export class HandsFreeListener {
   constructor(
     private readonly lang: string,
     private readonly handlers: HandsFreeHandlers,
-    private readonly endSilenceMs = 1_100,
+    private readonly endSilenceMs = 900,
   ) {}
 
   static isSupported(): boolean {
@@ -281,6 +291,7 @@ export class HandsFreeListener {
     this.active = false;
     for (const timer of [this.silenceTimer, this.restartTimer, this.echoTimer]) if (timer) clearTimeout(timer);
     this.silenceTimer = this.restartTimer = this.echoTimer = null;
+    this.stopQuietWatch();
     const recognition = this.recognition;
     this.recognition = null;
     try {
@@ -404,8 +415,11 @@ export class HandsFreeListener {
     }
     const text = words.slice(this.skipWords).join(" ");
 
+    // The pause ends the turn: timed from the last result, or sooner from the voice gate.
+    this.lastResultAt = performance.now();
     if (this.silenceTimer) clearTimeout(this.silenceTimer);
     this.silenceTimer = setTimeout(() => this.finishTurn(), this.endSilenceMs);
+    if (text) this.watchQuiet();
 
     if (text !== this.utterance) {
       this.utterance = text;
@@ -420,9 +434,33 @@ export class HandsFreeListener {
     }
   }
 
+  /** Results lag the audio by up to a second, so the timer above ends a turn well after
+   * the student went quiet. The voice gate hears the end of speech as it happens: once it
+   * has been quiet for the pause, end the turn without waiting for the timer. */
+  private watchQuiet() {
+    if (this.quietTimer || !this.gate) return;
+    this.quietTimer = setInterval(() => {
+      const gate = this.gate;
+      if (!gate || !this.utterance) return;
+      const now = performance.now();
+      // Only when the gate heard the voice behind the latest words (it may have been
+      // attached mid-turn, or missed a soft voice): otherwise the timer decides.
+      const heardLatest = gate.lastVoiceTime >= this.lastResultAt - RESULT_LAG_MS;
+      if (heardLatest && now - gate.lastVoiceTime >= this.endSilenceMs && now - this.lastResultAt >= RESULT_SETTLE_MS) {
+        this.finishTurn();
+      }
+    }, QUIET_POLL_MS);
+  }
+
+  private stopQuietWatch() {
+    if (this.quietTimer) clearInterval(this.quietTimer);
+    this.quietTimer = null;
+  }
+
   private finishTurn() {
     if (this.silenceTimer) clearTimeout(this.silenceTimer);
     this.silenceTimer = null;
+    this.stopQuietWatch();
     const text = this.utterance.trim();
     // Said over the patient without cutting in: an echo or a backchannel, not a turn.
     const overPatient = this.echoLive && !this.bargedIn;

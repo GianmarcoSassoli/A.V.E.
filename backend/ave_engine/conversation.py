@@ -273,7 +273,6 @@ class PatientConversation:
         context = _sheet({
             **case,
             "difficulty": {"level": difficulty, **DIFFICULTY_POLICIES[difficulty]},
-            "session_state": state.public_context(),
             "response_contract": {
                 "reply": "Natural spoken patient response, usually 2-4 short sentences for a health question, with no medical terminology.",
                 "disclosures": "Only facts actually communicated in this reply, with their new hint/partial/full level.",
@@ -281,6 +280,11 @@ class PatientConversation:
                 "intensity": "A number from 0 to 1 describing how strongly the emotion is expressed.",
             },
         })
+        # The session state changes most turns, so it goes just before the newest
+        # question: the case sheet and earlier turns stay a cacheable prefix.
+        session_state = "PATIENT ENGINE SESSION STATE\n" + json.dumps(
+            {"session_state": state.public_context()}, indent=1, ensure_ascii=False
+        )
 
         # The student speaks first. The patient's reason for attending is in the
         # context and is disclosed in response to the greeting or first question.
@@ -293,6 +297,8 @@ class PatientConversation:
             model=load_openai_settings().model_fast,
             system=self._system,
             context=_mint(context),
+            late_context=_mint(session_state),
+            cache_prefix=True,
             messages=messages,
             temperature=REPLY_TEMPERATURE,
             json_schema={"name": "patient_turn", "schema": strict_json_schema(PatientTurnOutput)},

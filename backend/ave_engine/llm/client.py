@@ -59,6 +59,12 @@ class ChatRequest:
     max_output_tokens: int | None = None
     # Extra system message after `system`, e.g. the case sheet of a live interview.
     context: AnonymizedText | None = None
+    # System message placed just before the last message: per-turn data (e.g. the
+    # interview's session state) that would break the prompt cache earlier on.
+    late_context: AnonymizedText | None = None
+    # Mark explicit prompt-cache breakpoints after `context` and after the earlier
+    # messages, so the next turn reuses them even though the tail changed.
+    cache_prefix: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -85,6 +91,8 @@ def _validate(request: ChatRequest) -> None:
         raise ValueError("At least one message is required.")
     if request.context is not None and not isinstance(request.context, AnonymizedText):
         raise TypeError("context must be AnonymizedText.")
+    if request.late_context is not None and not isinstance(request.late_context, AnonymizedText):
+        raise TypeError("late_context must be AnonymizedText.")
     for message in request.messages:
         if not isinstance(message.content, AnonymizedText):
             raise TypeError(
@@ -92,13 +100,29 @@ def _validate(request: ChatRequest) -> None:
             )
 
 
+def _message(role: str, text: str, breakpoint: bool = False) -> dict[str, Any]:
+    if not breakpoint:
+        return {"role": role, "content": text}
+    # The model caches only at breakpoints; an explicit one keeps this prefix
+    # reusable when later parts of the prompt change. Lifetime: the 30 min default
+    # (the API rejects a per-breakpoint `ttl` here).
+    part = {"type": "text", "text": text, "prompt_cache_breakpoint": {"mode": "explicit"}}
+    return {"role": role, "content": [part]}
+
+
 def _build_params(request: ChatRequest, settings: OpenAISettings) -> dict[str, Any]:
-    params: dict[str, Any] = {
-        "model": request.model,
-        "messages": [{"role": "system", "content": request.system.text}]
-        + ([{"role": "system", "content": request.context.text}] if request.context is not None else [])
-        + [{"role": m.role, "content": m.content.text} for m in request.messages],
-    }
+    mark = request.cache_prefix and settings.cache_breakpoints
+    messages = [_message("system", request.system.text)]
+    if request.context is not None:
+        messages.append(_message("system", request.context.text, breakpoint=mark))
+    *earlier, last = request.messages
+    messages += [_message(m.role, m.content.text) for m in earlier]
+    if mark and earlier:
+        messages[-1] = _message(earlier[-1].role, earlier[-1].content.text, breakpoint=True)
+    if request.late_context is not None:
+        messages.append(_message("system", request.late_context.text))
+    messages.append(_message(last.role, last.content.text))
+    params: dict[str, Any] = {"model": request.model, "messages": messages}
     effort = settings.reasoning_effort
     if effort:
         params["reasoning_effort"] = effort
